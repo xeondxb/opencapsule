@@ -17,7 +17,7 @@ It only reads and writes files on your PC. It never talks to the box.
       Shows what differs between two blocks. For a correct new block, the only changed
       setting is boot_config.
 
-Needs Python 3.8 or newer, nothing else. MIT licence, see LICENSE.
+Needs Python 3.8 or newer, nothing else. Licence: GPL-2.0-only, like the rest of the project (see LICENSE).
 """
 import struct
 import sys

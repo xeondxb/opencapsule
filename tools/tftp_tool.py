@@ -14,7 +14,7 @@ terminal as administrator. Allow it through the firewall for the network cable o
 The PC's cable adapter must have the address 10.0.1.2 first (FLASHING.md step 2).
 
 RFC 1350, octet mode; the blksize option (RFC 2348) if asked; the bootloader uses 512-byte blocks.
-Needs Python 3.8 or newer, nothing else. MIT licence, see LICENSE.
+Needs Python 3.8 or newer, nothing else. Licence: GPL-2.0-only, like the rest of the project (see LICENSE).
 """
 from __future__ import annotations
 

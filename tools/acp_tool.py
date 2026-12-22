@@ -21,7 +21,7 @@ a short press (about 2 seconds) on the reset button. Without it, the tool asks f
 password. Passwords are never written to a file. Commands that change the box need --yes.
 
 ACP only lightly scrambles the password: use this tool on the direct cable to the box only.
-Needs Python 3.8 or newer, nothing else. MIT licence, see LICENSE.
+Needs Python 3.8 or newer, nothing else. Licence: GPL-2.0-only, like the rest of the project (see LICENSE).
 """
 from __future__ import annotations
 
