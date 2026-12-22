@@ -1,0 +1,98 @@
+#!/usr/bin/ucode
+// oc-cert: web admin certificate (OpenCapsule).
+//   oc-cert info               JSON: fingerprint (SHA-256), subject CN, valid from/until, custom
+//   oc-cert install CRT KEY    use your own certificate (PEM or DER); rolls back if uhttpd fails
+//   oc-cert reset              back to the box's own certificate
+//   oc-cert wipe               long reset: remove every key (uploaded and own); the box makes a fresh one
+//   oc-cert renew-check        own certificate: make a new one 30 days before it expires
+// The box's own key and certificate are made on the box at first start (px5g via uhttpd),
+// unique per device, never shipped in the image.
+import * as fs from 'fs';
+const CRT = '/etc/uhttpd.crt', KEY = '/etc/uhttpd.key', D = '/etc/opencapsule';
+const OWN_C = D + '/own.crt', OWN_K = D + '/own.key', CUSTOM = D + '/cert-custom', RES = '/tmp/oc-cert.json';
+
+function sh(c) { let p = fs.popen(c); let o = p ? p.read('all') : ''; let rc = p ? p.close() : -1; return { out: trim(o ?? ''), rc }; }
+function der_of(data) {
+	if (data == null) return null;
+	// PEM: base64 between the first BEGIN/END CERTIFICATE lines (ucode regexes do not cross lines)
+	const B = '-----BEGIN CERTIFICATE-----', E = '-----END CERTIFICATE-----';
+	let a = index(data, B);
+	if (a < 0) return data;                       // already DER
+	let rest = substr(data, a + length(B)), e = index(rest, E);
+	if (e < 0) return null;
+	return b64dec(join('', split(substr(rest, 0, e), /[ \t\r\n]+/)));
+}
+function tlv(d, o) { // -> [tag, header length, content length]
+	let tag = ord(d, o), l = ord(d, o + 1), h = 2;
+	if (l & 0x80) { let n = l & 0x7f; l = 0; for (let i = 0; i < n; i++) l = l * 256 + ord(d, o + 2 + i); h += n; }
+	return [ tag, h, l ];
+}
+function asn1time(d, o) {
+	let t = tlv(d, o), s = substr(d, o + t[1], t[2]);
+	if (t[0] == 0x17) s = ((+substr(s, 0, 2) >= 50) ? '19' : '20') + s;
+	let y = +substr(s, 0, 4), mo = +substr(s, 4, 2), da = +substr(s, 6, 2), h = +substr(s, 8, 2), mi = +substr(s, 10, 2), se = +substr(s, 12, 2);
+	// days from civil (UTC)
+	let yy = (mo <= 2) ? y - 1 : y, era = int(yy / 400), yoe = yy - era * 400;
+	let doy = int((153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5) + da - 1, doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy;
+	return (era * 146097 + doe - 719468) * 86400 + h * 3600 + mi * 60 + se;
+}
+function info() {
+	let raw = fs.readfile(CRT), d = der_of(raw);
+	if (!d || length(d) < 16) return { ok: false, message: 'no certificate' };
+	let c = tlv(d, 0), o = c[1];           // Certificate
+	let tbs = tlv(d, o); o += tbs[1];      // TBSCertificate
+	let t = tlv(d, o); if (t[0] == 0xa0) { o += t[1] + t[2]; }   // version
+	for (let i = 0; i < 3; i++) { t = tlv(d, o); o += t[1] + t[2]; } // serial, algorithm, issuer
+	let v = tlv(d, o), vo = o + v[1];
+	let nb = asn1time(d, vo), nbt = tlv(d, vo), na = asn1time(d, vo + nbt[1] + nbt[2]);
+	let cn = null, k = index(d, '\x06\x03\x55\x04\x03');
+	if (k >= 0) { let s = tlv(d, k + 5); cn = substr(d, k + 5 + s[1], s[2]); }
+	fs.writefile('/tmp/.oc-der', d);
+	let fp = split(sh('sha256sum /tmp/.oc-der').out, ' ')[0]; fs.unlink('/tmp/.oc-der');
+	fp = join(':', map(match(uc(fp), /../g), (x) => x[0]));
+	return { ok: true, fingerprint: fp, subject: cn, not_before: nb, not_after: na,
+	         days_left: int((na - time()) / 86400), custom: !!fs.access(CUSTOM), last: json(fs.readfile(RES) ?? 'null') };
+}
+function save_own() {
+	if (fs.access(CUSTOM) || fs.access(OWN_C)) return;
+	fs.mkdir(D); sh(`cp ${CRT} ${OWN_C} && cp ${KEY} ${OWN_K} && chmod 600 ${OWN_K}`);
+}
+function restart_ok() {
+	sh('/etc/init.d/uhttpd restart; sleep 3');
+	return sh('uclient-fetch -q -O /dev/null --no-check-certificate https://127.0.0.1/ 2>/dev/null').rc == 0;
+}
+function result(ok, msg) { fs.writefile(RES, sprintf('%J\n', { ok, message: msg, time: time() })); return ok ? 0 : 1; }
+
+let cmd = ARGV[0];
+if (cmd == 'info') { print(sprintf('%J\n', info())); exit(0); }
+if (cmd == 'install') {
+	let c = ARGV[1], k = ARGV[2];
+	if (!fs.access(c) || !fs.access(k)) exit(result(false, 'certificate or key file missing'));
+	save_own();
+	sh(`cp ${CRT} /tmp/.oc-prev.crt; cp ${KEY} /tmp/.oc-prev.key`);
+	sh(`cp '${c}' ${CRT} && cp '${k}' ${KEY} && chmod 600 ${KEY}`);
+	fs.unlink(c); fs.unlink(k);
+	if (restart_ok()) { fs.unlink('/tmp/.oc-prev.crt'); fs.unlink('/tmp/.oc-prev.key'); fs.mkdir(D); fs.writefile(CUSTOM, '1\n'); exit(result(true, 'your certificate is in use')); }
+	sh(`cp /tmp/.oc-prev.crt ${CRT}; cp /tmp/.oc-prev.key ${KEY}`); fs.unlink('/tmp/.oc-prev.crt'); fs.unlink('/tmp/.oc-prev.key'); restart_ok();
+	exit(result(false, 'the web server could not use that certificate and key; the previous one is back in use'));
+}
+if (cmd == 'reset') {
+	if (fs.access(OWN_C)) sh(`cp ${OWN_C} ${CRT} && cp ${OWN_K} ${KEY}`);
+	else { fs.unlink(CRT); fs.unlink(KEY); }   // uhttpd makes a new one on start
+	fs.unlink(CUSTOM); restart_ok(); exit(result(true, "the box's own certificate is in use"));
+}
+if (cmd == 'wipe') {   // the long reset leaves no key behind
+	for (let f in [CRT, KEY, OWN_C, OWN_K, CUSTOM, '/tmp/.oc-prev.crt', '/tmp/.oc-prev.key']) fs.unlink(f);
+	restart_ok(); save_own();
+	system('logger -t opencapsule "reset: web certificate and keys removed, new own certificate made"');
+	exit(result(true, "the box made a new certificate of its own"));
+}
+if (cmd == 'renew-check') {
+	let i = info();
+	if (i.ok && !i.custom && i.days_left < 30) {
+		fs.unlink(CRT); fs.unlink(KEY); fs.unlink(OWN_C); fs.unlink(OWN_K); restart_ok(); save_own();
+		system('logger -t opencapsule "own web certificate renewed (new fingerprint)"');
+	}
+	exit(0);
+}
+warn('usage: oc-cert info | install CRT KEY | reset | wipe | renew-check\n'); exit(1);

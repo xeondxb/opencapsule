@@ -1,0 +1,163 @@
+{
+	"admin/overview": {
+		"title": "Overview",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "oc/overview"
+		},
+		"depends": {
+			"acl": [
+				"opencapsule"
+			]
+		}
+	},
+	"admin/power": {
+		"title": "Restart and shut down",
+		"order": 80,
+		"action": {
+			"type": "view",
+			"path": "oc/power"
+		},
+		"depends": {
+			"acl": [
+				"opencapsule"
+			]
+		}
+	},
+	"admin/help": {
+		"title": "Help",
+		"order": 85,
+		"action": {
+			"type": "view",
+			"path": "oc/help"
+		},
+		"depends": {
+			"acl": [
+				"opencapsule"
+			]
+		}
+	},
+	"admin/box": {
+		"title": "Box settings",
+		"order": 6,
+		"action": {
+			"type": "firstchild"
+		},
+		"depends": {
+			"acl": [
+				"opencapsule"
+			]
+		}
+	},
+	"admin/box/network": {
+		"title": "Network",
+		"order": 1,
+		"action": {
+			"type": "view",
+			"path": "oc/network"
+		}
+	},
+	"admin/box/hardware": {
+		"title": "Hardware",
+		"order": 2,
+		"action": {
+			"type": "view",
+			"path": "oc/hardware"
+		}
+	},
+	"admin/box/time": {
+		"title": "Time",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "oc/time"
+		}
+	},
+	"admin/box/certificate": {
+		"title": "Certificate",
+		"order": 4,
+		"action": {
+			"type": "view",
+			"path": "oc/certificate"
+		}
+	},
+	"admin/box/disks": {
+		"title": "Disks",
+		"order": 0,
+		"action": {
+			"type": "view",
+			"path": "oc/disks"
+		},
+		"depends": {
+			"acl": [
+				"oc-disks"
+			]
+		}
+	},
+	"admin/box/logs": {
+		"title": "Logs",
+		"order": 5,
+		"action": {
+			"type": "view",
+			"path": "oc/logs"
+		},
+		"depends": {
+			"acl": [
+				"oc-disks"
+			]
+		}
+	},
+	"admin/scans": {
+		"title": "Printer / Scans",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "oc/scans"
+		},
+		"depends": {
+			"acl": [
+				"oc-scans"
+			]
+		}
+	},
+	"admin/box/copy": {
+		"title": "Second copy",
+		"order": 3,
+		"action": {
+			"type": "view",
+			"path": "oc/copy"
+		},
+		"depends": {
+			"acl": [
+				"oc-copy"
+			]
+		}
+	},
+	"admin/box/signin": {
+		"title": "Sign-in",
+		"order": 7,
+		"action": {
+			"type": "view",
+			"path": "oc/signin"
+		},
+		"depends": {
+			"acl": [
+				"oc-totp"
+			]
+		}
+	},
+	"admin/box/firmware": {
+		"title": "Firmware",
+		"order": 8,
+		"action": {
+			"type": "view",
+			"path": "oc/firmware"
+		},
+		"depends": {
+			"acl": [
+				"oc-firmware"
+			]
+		}
+	}
+}

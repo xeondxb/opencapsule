@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/*
+ * SPI flash partitions for the Apple AirPort Time Capsule A1470 (OpenCapsule).
+ * Map: docs/stage4_build.md section 9. MX25L25635F, 32 MiB, 64 KiB sectors.
+ *
+ * A1470_FLASH_RW not defined (default): EVERY partition is read-only. Used for the
+ * read-and-compare test. Defined: firmware/kernel/rootfs and rootfs_data become writable
+ * (install and normal use). cfe, nvram, board and apple-config are ALWAYS read-only.
+ */
+#ifdef A1470_FLASH_RW
+#define A1470_RW_OR_RO
+#else
+#define A1470_RW_OR_RO read-only;
+#endif
+
+&spi_nor {
+	status = "okay";
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			label = "cfe";
+			reg = <0x0000000 0x0080000>;
+			read-only;
+		};
+
+		partition@80000 {
+			label = "nvram";
+			reg = <0x0080000 0x0010000>;
+			read-only;
+		};
+
+		partition@90000 {
+			label = "cfe-blank";
+			reg = <0x0090000 0x0010000>;
+			read-only;
+		};
+
+		partition@a0000 {
+			label = "board";
+			reg = <0x00a0000 0x0060000>;
+			read-only;
+		};
+
+		/*
+		 * Bank 1 (CFE airboot bank, 14 MiB at 0x100000). CFE copies it to RAM, checks the
+		 * Adler-32 trailer at bank +0xDFFFE0 (= chip 0xEFFFE0) over the image length, and
+		 * starts it. The image is only the kernel (stub + zImage + DTB, < 4 MiB); the rest
+		 * of the bank, outside the checksum, holds the settings overlay.
+		 */
+		partition@100000 {
+			label = "kernel";
+			reg = <0x0100000 0x0400000>;
+			A1470_RW_OR_RO
+		};
+
+		partition@500000 {
+			label = "rootfs_data";
+			reg = <0x0500000 0x09f0000>;
+			A1470_RW_OR_RO
+		};
+
+		/* last sector of bank 1: the airboot trailer (adler32, length) */
+		partition@ef0000 {
+			label = "airboot-trailer";
+			reg = <0x0ef0000 0x0010000>;
+			A1470_RW_OR_RO
+		};
+
+		/*
+		 * Bank 2 (14 MiB at 0xF00000): squashfs root filesystem. Named "system", not
+		 * "rootfs": OpenWrt splits a partition called rootfs (or with linux,rootfs) and
+		 * would add a second rootfs_data. The kernel mounts it via root=/dev/mtdblock7
+		 * (fixed order: cfe 0, nvram 1, cfe-blank 2, board 3, kernel 4, rootfs_data 5,
+		 * airboot-trailer 6, system 7, apple-config 8).
+		 */
+		partition@f00000 {
+			label = "system";
+			reg = <0x0f00000 0x0e00000>;
+			A1470_RW_OR_RO
+		};
+
+		partition@1d00000 {
+			label = "apple-config";
+			reg = <0x1d00000 0x0300000>;
+			read-only;
+		};
+	};
+};

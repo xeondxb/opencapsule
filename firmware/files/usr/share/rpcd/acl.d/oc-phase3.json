@@ -1,0 +1,99 @@
+{
+	"oc-scans": {
+		"description": "OpenCapsule Scans page (Phase 3): list, preview, download, delete scans; printer setup",
+		"read": {
+			"ubus": {
+				"oc-scans": [
+					"status",
+					"list",
+					"mail_status"
+				],
+				"oc-copy": [
+					"key"
+				]
+			},
+			"cgi-io": [
+				"download"
+			],
+			"file": {
+				"/mnt/tcdata/Scans/*": [
+					"read"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"oc-scans": [
+					"setup",
+					"off",
+					"delete",
+					"mail_set",
+					"mail_test",
+					"users",
+					"push_set",
+					"push_test"
+				]
+			}
+		}
+	},
+	"oc-copy": {
+		"description": "OpenCapsule Second copy page (Phase 3)",
+		"read": {
+			"ubus": {
+				"oc-copy": [
+					"status"
+				],
+				"oc-disk": [
+					"list"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"oc-copy": [
+					"set",
+					"key",
+					"test",
+					"run"
+				]
+			}
+		}
+	},
+	"oc-totp": {
+		"description": "OpenCapsule two-factor sign-in settings (Phase 3)",
+		"read": {
+			"ubus": {
+				"oc-totp": [
+					"status"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"oc-totp": [
+					"begin",
+					"confirm",
+					"off"
+				]
+			}
+		}
+	},
+	"oc-firmware": {
+		"description": "OpenCapsule Firmware page (Phase 3): versions, way back, unsigned images",
+		"read": {
+			"ubus": {
+				"oc": [
+					"firmware"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"oc": [
+					"firmware_goback",
+					"firmware_unsigned"
+				]
+			}
+		}
+	}
+}

@@ -1,0 +1,3 @@
+# Keep Unix line endings: the files run on the box (Linux)
+* text=auto eol=lf
+*.sln text eol=crlf

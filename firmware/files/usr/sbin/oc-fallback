@@ -1,0 +1,9 @@
+#!/bin/sh
+# oc-fallback add|del : the bench fallback address on br-lan (default 192.168.254.1/24),
+# present only while the box has no DHCP lease.
+FB=$(uci -q get opencapsule.net.fallback); FB=${FB:-192.168.254.1/24}
+case "$1" in
+add) ip addr add "$FB" dev br-lan 2>/dev/null && logger -t opencapsule "no DHCP lease: fallback address $FB added" ;;
+del) ip addr del "$FB" dev br-lan 2>/dev/null && logger -t opencapsule "fallback address $FB removed" ;;
+esac
+exit 0

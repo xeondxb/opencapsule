@@ -1,0 +1,50 @@
+#!/bin/sh
+# oc-reset network|setup   (reset button stages; also used by the web admin)
+# network: network, DHCP and firewall settings back to the first-boot defaults kept in
+#          /etc/opencapsule/defaults (all ports on, DHCP from the router, fallback address).
+# setup:   network as above, plus admin (root) password cleared, SSH keys removed (the RAM-test
+#          bench key is kept), and every backup user's Samba password removed. The backup
+#          data and the users' folders are kept; the owner re-creates the users.
+#          the long reset removes EVERY stored secret. Secrets today:
+#          admin password (/etc/shadow), SSH keys, backup users' Samba passwords, web
+#          certificate keys (uploaded and own). Every new feature that stores a secret
+#          (email, scanner login, cloud copy, ...) must be added here and to the reset test.
+D=/etc/opencapsule/defaults
+log() { logger -t opencapsule "reset: $*"; }
+net() {
+	for c in network dhcp firewall; do [ -f $D/$c ] && cp $D/$c /etc/config/$c; done
+	uci -q set opencapsule.net.fallback='192.168.254.1/24'; uci -q commit opencapsule
+	log "network settings back to default"
+	( sleep 1; /etc/init.d/network restart; /etc/init.d/firewall restart; /etc/init.d/dnsmasq restart ) >/dev/null 2>&1 &
+}
+case "$1" in
+network) net ;;
+setup)
+	net
+	passwd -d root >/dev/null 2>&1
+	/usr/sbin/oc-setupgate apply   # no admin password: admin login closed until it is set
+	if [ -f /etc/dropbear/authorized_keys ]; then
+		grep ' timecapsule-ram-test$' /etc/dropbear/authorized_keys > /tmp/.oc-keys 2>/dev/null
+		cat /tmp/.oc-keys > /etc/dropbear/authorized_keys; rm -f /tmp/.oc-keys
+	fi
+	rm -f /etc/a1470/ssh-keys-only
+	for u in $(/usr/sbin/a1470-tmuser list 2>/dev/null); do smbpasswd -x "$u" >/dev/null 2>&1; done
+	# every stored secret of every feature : scanner password (Scans folder)
+	/usr/sbin/oc-scans wipe >/dev/null 2>&1
+	/usr/sbin/oc-copy wipe >/dev/null 2>&1   # second copy: SSH key, accepted host keys
+	rm -f /etc/oc/secrets/totp /etc/oc/secrets/totp.*   # two-factor secret, recovery codes
+	/usr/sbin/oc-mail wipe >/dev/null 2>&1   # e-mail password
+	# addresses saved by the features go too: mail account, printer, copy targets
+	for o in mail.to mail.from mail.server mail.user scans.printer scans.users scans.push_host scans.push_user \
+		scans.push_path scans.push_port copy.host copy.user copy.path copy.usb_id copy.target; do uci -q delete opencapsule.$o; done
+	uci -q set opencapsule.copy.enabled=0; uci -q commit opencapsule
+	/usr/sbin/oc-scans users "" >/dev/null 2>&1
+	rm -f /etc/oc/mail.log /etc/oc/scan-push.log /etc/oc/copy-last.json
+	uci -q set opencapsule.totp.enabled=0; uci -q commit opencapsule
+	/usr/sbin/a1470-sshguard >/dev/null 2>&1
+	( sleep 2; /usr/sbin/oc-cert wipe ) >/dev/null 2>&1 &
+	log "back to first setup: admin password, SSH keys, backup users' and scanner passwords and web certificate keys cleared; backups kept"
+	;;
+*) echo "usage: oc-reset network|setup" >&2; exit 1 ;;
+esac
+exit 0

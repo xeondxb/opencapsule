@@ -1,0 +1,173 @@
+#!/bin/sh
+# Fan control, fault light and safe shutdown for the OpenCapsule box (A1470 hardware)
+# (OpenCapsule).
+# Apple's fan rule (docs/stage4_apple_hw_facts.md section 5): duty 0-255, never below 57.
+# Inputs: EMC1414 (4 board temperatures) and the disk (drivetemp), highest demand wins.
+# The SoC's own sensor is disabled in the device tree (it reads 418 C on this board).
+#
+# Fail-safe rules:
+#  - fan at full speed if no board temperature can be read, or the fan stalls
+#  - fault light (amber) on any fault: no EMC1414, fan stall, too hot, disk SMART failure
+#  - safe shutdown (stop sharing, unmount, spin the disk down, halt with fan at full) if
+#      * a board temperature stays at or above $BOARD_CRIT for 3 readings, or
+#      * the disk stays at or above $DISK_CRIT for 3 readings, or
+#      * the EMC1414 gives no reading for $EMC_LOST_MAX seconds after it was seen once
+#        (or for 120 s after start if it never appears)
+MIN=57; MAX=255; INTERVAL=5
+BOARD_WARN=70; BOARD_CRIT=85   # degrees C, EMC1414 channels
+DISK_WARN=55;  DISK_CRIT=60    # degrees C, Seagate operating maximum is 60
+EMC_LOST_MAX=60; EMC_NEVER_MAX=120
+DISK_EVERY=12                  # read the disk temperature every 12 x 5 s = 60 s
+STATE=/tmp/a1470-health.json
+
+log() { logger -t a1470-fand "$*"; }
+find_hwmon() { for h in /sys/class/hwmon/hwmon*; do [ "$(cat $h/name 2>/dev/null)" = "$1" ] && echo $h && return; done; }
+
+demand() { # $1 temp C, $2 LO C, $3 HI C -> duty
+	if [ $1 -le $2 ]; then echo $MIN; elif [ $1 -ge $3 ]; then echo $MAX
+	else echo $(( MIN + ($1 - $2) * (MAX - MIN) / ($3 - $2) )); fi
+}
+
+led_fault() { # $1 = 1 fault, 0 ok (only after boot finished; diag.sh owns the light before)
+	[ -f /tmp/.a1470-boot-done ] || return 0
+	if [ "$1" = 1 ]; then
+		echo none > /sys/class/leds/green:status/trigger; echo 0 > /sys/class/leds/green:status/brightness
+		echo none > /sys/class/leds/amber:status/trigger; echo 1 > /sys/class/leds/amber:status/brightness
+	else
+		# light setting (OpenCapsule): "off" keeps the light dark while all is fine
+		g=1; [ "$(uci -q get opencapsule.hw.light)" = off ] && g=0
+		echo none > /sys/class/leds/amber:status/trigger; echo 0 > /sys/class/leds/amber:status/brightness
+		echo none > /sys/class/leds/green:status/trigger; echo $g > /sys/class/leds/green:status/brightness
+	fi
+}
+
+safe_shutdown() {
+	log "SAFE SHUTDOWN: $1"
+	echo $MAX > $FAN/pwm1 2>/dev/null
+	echo "{\"shutdown\":\"$1\",\"time\":$(date +%s)}" > /tmp/a1470-shutdown.json
+	# persistent note for the next boot, if the overlay is writable
+	mkdir -p /etc/a1470 2>/dev/null && cp /tmp/a1470-shutdown.json /etc/a1470/last-shutdown.json 2>/dev/null
+	led_fault 1
+	/etc/init.d/samba4 stop 2>/dev/null
+	sync
+	for m in $(awk '$1 ~ "^/dev/sd" {print $2}' /proc/mounts); do umount "$m" 2>/dev/null || umount -l "$m"; done
+	sync
+	# standby (-y), not sleep (-Y): heads parked and motor off, but the drive still answers
+	# status queries; a drive in -Y sleep is woken by the next query (bench, build 9)
+	[ -b /dev/sda ] && hdparm -y /dev/sda >/dev/null 2>&1
+	# halt: this board has no power-off switch; the CPU stops, the fan stays at full speed
+	poweroff
+	sleep 60; halt -f
+}
+
+disk_active() { # do not wake a sleeping disk just to read its temperature
+	[ -b /dev/sda ] || return 1
+	[ -e /tmp/oc-shutdown ] && return 1   # after a safe shutdown: leave the disk alone
+	hdparm -C /dev/sda 2>/dev/null | grep -q 'active/idle'
+}
+
+FAN=""; while [ -z "$FAN" ]; do FAN=$(find_hwmon pwmfan); [ -z "$FAN" ] && sleep 2; done
+[ -w $FAN/pwm1_enable ] && echo 1 > $FAN/pwm1_enable
+log "started, fan at $FAN"
+last=-1; stall=0; hot=0; dhot=0; emc_seen=0; emc_missing=0; started=$(date +%s)
+tick=0; disk_t=""; fault_prev=0
+while true; do
+	want=0; board=""; maxb=-999; fault=""
+	EMC=$(find_hwmon emc1414)
+	for f in $EMC/temp*_input; do
+		[ -r "$f" ] || continue
+		v=$(cat $f 2>/dev/null) || continue
+		[ -n "$v" ] || continue
+		t=$(( v / 1000 )); board="$board${board:+,}$t"
+		[ $t -gt $maxb ] && maxb=$t
+		d=$(demand $t 40 62); [ $d -gt $want ] && want=$d
+	done
+	now=$(date +%s)
+	if [ -n "$board" ]; then
+		emc_seen=1; emc_missing=0
+	else
+		emc_missing=$(( emc_missing + INTERVAL )); want=$MAX; fault="no board temperature"
+		if [ $emc_seen = 1 ] && [ $emc_missing -ge $EMC_LOST_MAX ]; then safe_shutdown "EMC1414 stopped answering"; fi
+		if [ $emc_seen = 0 ] && [ $(( now - started )) -ge $EMC_NEVER_MAX ]; then safe_shutdown "EMC1414 never answered"; fi
+	fi
+	if [ -n "$board" ]; then
+		if [ $maxb -ge $BOARD_CRIT ]; then hot=$((hot + 1)); else hot=0; fi
+		[ $hot -ge 3 ] && safe_shutdown "board temperature ${maxb} C"
+		[ $maxb -ge $BOARD_WARN ] && { want=$MAX; fault="board hot (${maxb} C)"; }
+	fi
+
+	# disk temperature, once a minute and only while the disk is spinning
+	tick=$(( (tick + 1) % DISK_EVERY ))
+	if [ $tick = 1 ]; then
+		disk_t=""
+		if disk_active; then
+			for h in /sys/class/hwmon/hwmon*; do
+				[ "$(cat $h/name 2>/dev/null)" = "drivetemp" ] || continue
+				v=$(cat $h/temp1_input 2>/dev/null) && [ -n "$v" ] && disk_t=$(( v / 1000 ))
+			done
+		fi
+		if [ -n "$disk_t" ] && [ $disk_t -ge $DISK_CRIT ]; then dhot=$((dhot + 1)); else dhot=0; fi
+		[ $dhot -ge 3 ] && safe_shutdown "disk temperature ${disk_t} C"
+	fi
+	if [ -n "$disk_t" ]; then
+		d=$(demand $disk_t 38 52); [ $d -gt $want ] && want=$d
+		[ $disk_t -ge $DISK_WARN ] && { want=$MAX; fault="disk hot (${disk_t} C)"; }
+	fi
+
+	# fan mode (OpenCapsule): "fixed" sets a floor; the temperature curve still wins above it.
+	# The safety minimum MIN and the full-speed fault rules are fixed and cannot be changed.
+	mode=$(uci -q get opencapsule.hw.fan_mode)
+	if [ "$mode" = fixed ]; then
+		lvl=$(uci -q get opencapsule.hw.fan_level); case "$lvl" in ''|*[!0-9]*) lvl=$MIN ;; esac
+		[ $lvl -gt $MAX ] && lvl=$MAX; [ $lvl -gt $want ] && want=$lvl
+	fi
+	[ $want -lt $MIN ] && want=$MIN
+	rpm=$(cat $FAN/fan1_input 2>/dev/null)
+	if [ -n "$rpm" ] && [ "$rpm" -eq 0 ] && [ $last -ge $MIN ]; then
+		stall=$((stall + 1)); [ $stall -ge 3 ] && { want=$MAX; fault="fan stopped"; }
+		[ $stall -eq 3 ] && log "fan reports 0 rpm: full speed"
+	else stall=0; fi
+	[ -f /tmp/a1470-smart-failed ] && fault="${fault:-disk health (SMART) failed}"
+	[ -f /tmp/oc-disk-replace ] && fault="${fault:-disk needs replacing soon}"
+	[ -f /tmp/oc-copy-failed ] && fault="${fault:-second copy failed}"
+	[ -f /tmp/a1470-memcheck-failed ] && fault="memory self-check failed: disk locked read-only"
+	# backup disk not mounted (missing, failed to mount, or taken out by hand): amber light,
+	# so the light agrees with the web admin ("The backup disk isn't available.")
+	if [ -z "$fault" ] && [ ! -e /tmp/oc-shutdown ] && [ ! -f /tmp/a1470-memcheck-failed ] &&
+	   ! grep -q ' /mnt/tcdata ' /proc/mounts; then
+		if [ -e /tmp/oc-disk-job.pid ]; then fault="setting up the backup disk"; else fault="backup disk not available"; fi
+	fi
+	# the file system turned itself read-only after a disk error (errors=remount-ro): share off
+	if [ ! -s /tmp/oc-diskcheck.json ] && [ ! -f /tmp/a1470-memcheck-failed ] && [ ! -e /tmp/oc-shutdown ] &&
+	   grep -q ' /mnt/tcdata ext4 ro[, ]' /proc/mounts; then
+		/usr/sbin/oc-diskguard ioerror
+	fi
+	# disk check after an unexpected stop (oc-diskguard): amber light, fan unchanged
+	if [ -z "$fault" ] && [ -s /tmp/oc-diskcheck.json ]; then
+		case "$(cat /tmp/oc-diskcheck.json)" in
+		*'"checking"'*) fault="checking the disk after an unexpected stop" ;;
+		*'"ioerror"'*) fault="disk error: backups paused" ;;
+		*'"failed"'*) fault="disk check found problems: backups paused" ;;
+		esac
+	fi
+	# a computer that has not backed up recently (a1470-tmscan): amber light, fan unchanged
+	[ -z "$fault" ] && [ -s /tmp/oc-attention ] && fault=$(head -n 1 /tmp/oc-attention | tr -d '"\\')
+
+	if [ $want -ne $last ]; then echo $want > $FAN/pwm1 && last=$want; fi
+	if [ -n "$fault" ]; then f=1; else f=0; fi
+	light=$(uci -q get opencapsule.hw.light)
+	[ "$light" != "${light_prev:-}" ] && rm -f /tmp/.a1470-led-set; light_prev=$light
+	# button stages and safe shutdown own the light (oc-led) until they hand it back
+	if [ -f /tmp/oc-button-pressed ] || [ -f /tmp/oc-shutdown ]; then :
+	elif [ $f != $fault_prev ] || [ ! -f /tmp/.a1470-led-set ]; then
+		if [ -f /tmp/.a1470-boot-done ]; then
+			led_fault $f; touch /tmp/.a1470-led-set
+			if [ $f = 1 ]; then log "fault: $fault"
+			elif [ $fault_prev = 1 ]; then log "fault cleared"; fi
+			fault_prev=$f
+		fi
+	fi
+	printf '{"time":%s,"board":[%s],"disk":%s,"fan_rpm":%s,"pwm":%s,"fault":"%s","fan_mode":"%s","pwm_min":%s}\n' \
+		"$now" "$board" "${disk_t:-null}" "${rpm:-null}" "$last" "$fault" "${mode:-auto}" "$MIN" > $STATE.tmp && mv $STATE.tmp $STATE
+	sleep $INTERVAL
+done

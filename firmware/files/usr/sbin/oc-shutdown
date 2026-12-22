@@ -1,0 +1,19 @@
+#!/bin/sh
+# Safe shutdown (OpenCapsule). The board has no software power-off: this stops the
+# backup share, unmounts the disk and spins it down, then the light blinks green slowly:
+# safe to unplug. The fan and temperature watch keep running until the plug is pulled.
+S=/tmp/oc-shutdown.json
+step() { printf '{"state":"%s","time":%s}\n' "$1" "$(date +%s)" > $S; logger -t opencapsule "shutdown: $1"; }
+touch /tmp/oc-shutdown
+step stopping
+for s in samba4 wsdd2 oc-diskidle; do /etc/init.d/$s stop >/dev/null 2>&1; done
+/usr/sbin/oc-event "Safe shutdown started"
+/usr/sbin/oc-logsave force   # the memory log onto the disk before it is unmounted
+/usr/sbin/oc-stats force     # graph history too
+for w in $(awk '$1 ~ "^/dev/sd" {print $1}' /proc/swaps); do swapoff "$w" 2>/dev/null; done
+sync
+for m in $(awk '$1 ~ "^/dev/sd" {print $2}' /proc/mounts); do umount "$m" 2>/dev/null || { step "busy: $m"; exit 1; }; done
+sync
+for d in /dev/sd?; do [ -b "$d" ] && hdparm -y "$d" >/dev/null 2>&1; done
+/usr/sbin/oc-led safe
+step safe

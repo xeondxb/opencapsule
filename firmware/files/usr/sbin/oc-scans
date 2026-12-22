@@ -1,0 +1,229 @@
+#!/bin/sh
+# OpenCapsule Scans folder for the office printer (Phase 3 item 6, build 12a).
+#   oc-scans status                 JSON: enabled, printer, password set, waiting files
+#   oc-scans enable PRINTER_IP      shares on (needs the scanner password first)
+#   oc-scans disable                shares off (files stay)
+#   oc-scans password               scanner password from stdin (one line, 8-64 characters)
+#   oc-scans sort [force]           cron, every minute: finished files -> Scans/YYYY/MM Month/DD/
+#   oc-scans list                   JSON list of sorted scans, newest first (at most 500)
+#   oc-scans delete RELPATH         one sorted scan (path below /mnt/tcdata/Scans, no "..")
+#   oc-scans wipe                   reset: scanner password removed, shares off, copy to a computer off
+#   oc-scans users "NAME …"         backup users who may also move, rename and delete scans from a computer
+#   oc-scans push queue FILE|run [force]|test   copy new scans to a computer or NAS over SSH (rsync, box key of
+#                                   the second copy); queue in RAM, retried every 5 minutes while the disk
+#                                   is awake anyway, for 7 days
+# Shares (written to /etc/samba/oc-shares.conf, included at the end of smb.conf):
+#   [Scans]     every backup user (group tmusers) can open scans; the users chosen with "users" can also
+#               change them (roadmap 2026-12-20). All file actions run as the scanner account.
+#   [ScanDrop]  hidden; write for user "scanner" only, and only from the printer's address
+# The printer writes into ScanDrop (Scans/.incoming). A file counts as finished when its size has not
+# changed for a minute; it is never overwritten (a name clash gets " (2)", " (3)" …).
+# Disk sleep: sort only looks while the disk is in use anyway (oc-diskidle idle_min 0-4), so it never
+# wakes the disk or keeps it awake; a printer writing a file is such use.
+B=/mnt/tcdata/Scans; IN=$B/.incoming; CONF=/etc/samba/oc-shares.conf; SEEN=/tmp/oc-scans.seen
+PQ=/tmp/oc-scan-pushq; KEY=/etc/oc/secrets/copy_key; PLOG=/etc/oc/scan-push.log
+set -u
+
+die() { echo "oc-scans: $*" >&2; exit 1; }
+json_str() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+mounted() { grep -q ' /mnt/tcdata ext4 rw' /proc/mounts; }
+ip_ok() { echo "$1" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$' && [ "$(echo "$1" | tr '.' '\n' | awk '$1 > 255' | wc -l)" = 0 ]; }
+
+account() {
+	grep -q '^scanner:' /etc/group || echo 'scanner:x:990:' >> /etc/group
+	grep -q '^scanner:' /etc/passwd || echo 'scanner:x:990:990:scanner (printer):/var/empty:/bin/false' >> /etc/passwd
+	grep -q '^scanner:' /etc/shadow || echo 'scanner:*:0:0:99999:7:::' >> /etc/shadow
+}
+has_pw() { pdbedit -L 2>/dev/null | grep -q '^scanner:'; }
+
+write_conf() {
+	local ip=$(uci -q get opencapsule.scans.printer) users=$(uci -q get opencapsule.scans.users)
+	if [ "$(uci -q get opencapsule.scans.enabled)" = 1 ] && [ -n "$ip" ] && has_pw; then
+		cat > $CONF.new <<EOF
+# written by /usr/sbin/oc-scans (Scans folder); do not edit
+[Scans]
+	path = $B
+	comment = Scans from the printer
+	valid users = @tmusers
+	read only = yes
+$( [ -n "$users" ] && echo "	write list = $users" )
+	force user = scanner
+	force group = tmusers
+	create mask = 0660
+	directory mask = 0770
+	browseable = yes
+	veto files = /.incoming/
+	hide dot files = yes
+[ScanDrop]
+	path = $IN
+	comment = printer drop folder
+	valid users = scanner
+	read only = no
+	browseable = no
+	hosts allow = $ip
+	hosts deny = ALL
+	force group = tmusers
+	create mask = 0640
+	directory mask = 0750
+EOF
+	else
+		echo '# Scans folder off (oc-scans)' > $CONF.new
+	fi
+	mv $CONF.new $CONF
+}
+# the scanner account owns every scan and folder, so people with change rights can move and delete them
+fix_owner() {
+	mounted && [ -d $B ] || return 0
+	chown scanner:tmusers $B && chmod 0770 $B
+	find $B -mindepth 1 -path $IN -prune -o \( -type d -exec chown scanner:tmusers {} + -exec chmod 0770 {} + \) 2>/dev/null
+	find $B -mindepth 1 -path $IN -prune -o \( -type f -exec chown scanner:tmusers {} + -exec chmod 0660 {} + \) 2>/dev/null
+}
+reload() { write_conf; fix_owner; /etc/init.d/samba4 reload >/dev/null 2>&1 || /etc/init.d/samba4 restart >/dev/null 2>&1; }
+
+disk_in_use() {
+	[ "${1:-}" = force ] && return 0
+	local m=$(sed -n 's/.*"state":"active","idle_min":\([0-9]*\),.*/\1/p' /tmp/oc-diskidle.json 2>/dev/null)
+	[ -n "$m" ] && [ "$m" -lt 5 ]
+}
+
+# target name that does not exist yet: "name.pdf", "name (2).pdf", …
+free_name() {
+	local dir=$1 f=$2 base ext n=2
+	case "$f" in *.*) base=${f%.*}; ext=".${f##*.}" ;; *) base=$f; ext= ;; esac
+	local t="$dir/$f"
+	while [ -e "$t" ]; do t="$dir/$base ($n)$ext"; n=$((n + 1)); done
+	echo "$t"
+}
+
+do_sort() {
+	mounted || return 0
+	[ -d $IN ] || return 0
+	disk_in_use "${1:-}" || return 0
+	local now=$(date +%s) f name size key moved=0
+	touch $SEEN
+	find $IN -type f ! -name '.*' 2>/dev/null | while IFS= read -r f; do
+		size=$(stat -c %s "$f" 2>/dev/null) || continue
+		key="$f|$size|$(stat -c %Y "$f")"
+		# finished = seen with the same size and time on the previous run, and older than 60 s
+		if grep -qxF "$key" $SEEN && [ $((now - $(stat -c %Y "$f"))) -ge 60 ]; then
+			d="$B/$(date +%Y)/$(date '+%m %B')/$(date +%d)"
+			mkdir -p "$d" && chown scanner:tmusers "$B/$(date +%Y)" "$B/$(date +%Y)/$(date '+%m %B')" "$d" && \
+				chmod 0770 "$B/$(date +%Y)" "$B/$(date +%Y)/$(date '+%m %B')" "$d"
+			name=$(basename "$f")
+			t=$(free_name "$d" "$name")
+			mv -n "$f" "$t" && chown scanner:tmusers "$t" && chmod 0660 "$t" && \
+				/usr/sbin/oc-event "New scan: ${t#$B/}" && { /usr/sbin/oc-mail queue "$t"; push_queue "$t"; }
+		fi
+		echo "$key" >> $SEEN.new
+	done
+	mv -f $SEEN.new $SEEN 2>/dev/null || : > $SEEN
+	# empty sub-folders the printer may have made
+	find $IN -mindepth 1 -type d -empty -delete 2>/dev/null
+	return 0
+}
+
+# --- copy new scans to a computer or NAS (optional, off by default) ---
+pg() { uci -q get opencapsule.scans.push_$1; }
+limit() {   # limit SECONDS CMD...: busybox has no timeout; 124 = took too long
+	local s=$1 p i=0; shift
+	"$@" & p=$!
+	while kill -0 $p 2>/dev/null; do [ $i -ge $s ] && { kill $p 2>/dev/null; wait $p 2>/dev/null; return 124; }; i=$((i + 1)); sleep 1; done
+	wait $p
+}
+pnote() { mkdir -p /etc/oc; echo "$(date '+%Y-%m-%d %H:%M') $*" >> $PLOG; tail -n 50 $PLOG > $PLOG.n && mv $PLOG.n $PLOG; }
+push_queue() {
+	[ "$(pg enabled)" = 1 ] || return 0
+	mkdir -p $PQ && echo "${1#$B/}" > "$PQ/$(date +%s)-$$-$RANDOM"
+}
+push_run() {
+	# only while the disk is awake anyway (a backup, a scan): retries never wake it
+	[ "$(pg enabled)" = 1 ] && [ -s $KEY ] && mounted && disk_in_use "${1:-}" || return 0
+	local q rel age now=$(date +%s) rc
+	[ -n "$(ls $PQ 2>/dev/null)" ] || return 0
+	mkdir /tmp/oc-scan-push.lock 2>/dev/null || return 0   # one run at a time
+	trap 'rmdir /tmp/oc-scan-push.lock' EXIT
+	# the computer may be off: a 30-second check first (dbclient alone can wait minutes)
+	limit 30 dbclient -i $KEY -p "$(pg port)" -y "$(pg user)@$(pg host)" true </dev/null >/tmp/oc-scan-push.err 2>&1 || {
+		echo "$(date '+%Y-%m-%d %H:%M') waiting for $(pg host) (off?): $(ls $PQ | wc -l) scan(s) to copy" > /tmp/oc-scan-push.wait; return 0; }
+	for q in $(ls $PQ 2>/dev/null); do
+		rel=$(cat "$PQ/$q"); age=$((now - ${q%%-*}))
+		[ -f "$B/$rel" ] || { rm -f "$PQ/$q"; continue; }
+		limit 600 rsync -a -s -R --partial --timeout=120 -e "dbclient -i $KEY -p $(pg port) -y" "$B/./$rel" "$(pg user)@$(pg host):$(pg path)/" </dev/null >/tmp/oc-scan-push.err 2>&1; rc=$?
+		if [ $rc = 0 ]; then pnote "copied $rel"; rm -f "$PQ/$q" /tmp/oc-scan-push.wait
+		elif [ $age -gt 604800 ]; then pnote "GAVE UP after 7 days: $rel"; /usr/sbin/oc-event "Scan not copied to $(pg host) for 7 days: $rel"; rm -f "$PQ/$q"
+		else   # retry notes stay in RAM (no flash write every 5 minutes while the computer is off)
+			echo "$(date '+%Y-%m-%d %H:%M') waiting for $(pg host) (off?): $rel ($(grep -v '^$' /tmp/oc-scan-push.err | tail -n 1 | cut -c1-100))" > /tmp/oc-scan-push.wait
+			break; fi
+	done
+	return 0
+}
+
+case "${1:-}" in
+users)
+	list=""
+	for u in ${2:-}; do
+		awk -F: -v u="$u" '$1=="tmusers"{n=split($4,a,",");for(i=1;i<=n;i++)if(a[i]==u)f=1} END{exit !f}' /etc/group || die "$u is not a backup user"
+		list="$list $u"
+	done
+	uci set opencapsule.scans=scans; uci set opencapsule.scans.users="${list# }"; uci commit opencapsule
+	reload; echo ok ;;
+push)
+	case "${2:-}" in
+	queue) push_queue "${3:?file}" ;;
+	run) push_run "${3:-}" ;;
+	test)
+		[ -s $KEY ] || /usr/sbin/oc-copy key >/dev/null 2>&1
+		out=$(limit 30 dbclient -i $KEY -p "$(pg port)" -y "$(pg user)@$(pg host)" "ls -d '$(pg path)' >/dev/null 2>&1 && echo oc-path" 2>&1 </dev/null); rc=$?
+		[ $rc = 124 ] && die "the computer $(pg host) did not answer within 30 seconds (is it on?)"
+		[ $rc = 0 ] || die "could not sign in to $(pg host) with the box's key: $(echo "$out" | tail -n 1 | cut -c1-120)"
+		echo "$out" | grep -q oc-path && echo "connected, folder found" || die "connected, but the folder $(pg path) does not exist" ;;
+	*) die "usage: oc-scans push queue FILE|run|test" ;;
+	esac ;;
+status)
+	n=0; [ -d $IN ] && mounted && n=$(find $IN -type f ! -name '.*' 2>/dev/null | wc -l)
+	printf '{"enabled":%s,"printer":"%s","password":%s,"waiting":%d,"disk":%s,"users":"%s","backup_users":"%s","push":{"enabled":%s,"host":"%s","port":"%s","user":"%s","path":"%s","queue":%d,"log":"%s"}}\n' \
+		"$([ "$(uci -q get opencapsule.scans.enabled)" = 1 ] && echo true || echo false)" \
+		"$(json_str "$(uci -q get opencapsule.scans.printer)")" "$(has_pw && echo true || echo false)" "$n" \
+		"$(mounted && echo true || echo false)" "$(json_str "$(uci -q get opencapsule.scans.users)")" \
+		"$(grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' ' ')" "$([ "$(pg enabled)" = 1 ] && echo true || echo false)" \
+		"$(json_str "$(pg host)")" "$(json_str "$(pg port)")" "$(json_str "$(pg user)")" "$(json_str "$(pg path)")" \
+		"$(ls $PQ 2>/dev/null | wc -l)" "$(json_str "$( { tail -n 8 $PLOG; cat /tmp/oc-scan-push.wait; } 2>/dev/null | tr '\n' '|')")" ;;
+password)
+	IFS= read -r PW || true; PW=$(printf '%s' "$PW" | tr -d '\r')
+	[ ${#PW} -ge 8 ] && [ ${#PW} -le 64 ] || die "the scanner password needs 8 to 64 characters"
+	account
+	if has_pw; then printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s scanner >/dev/null || die "smbpasswd failed"
+	else printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s -a scanner >/dev/null || die "smbpasswd failed"; fi
+	unset PW; reload; echo ok ;;
+enable)
+	ip=${2:-}; ip_ok "$ip" || die "printer address: use the form 192.168.1.50"
+	has_pw || die "set the scanner password first"
+	mounted || die "the backup disk is not available"
+	mkdir -p $IN && chown scanner:tmusers $IN && chmod 0770 $IN && chown root:tmusers $B && chmod 0750 $B
+	uci set opencapsule.scans=scans; uci set opencapsule.scans.enabled=1; uci set opencapsule.scans.printer="$ip"; uci commit opencapsule
+	reload; /usr/sbin/oc-event "Scans folder on (printer $ip)"; echo ok ;;
+disable)
+	uci set opencapsule.scans=scans; uci set opencapsule.scans.enabled=0; uci commit opencapsule
+	reload; /usr/sbin/oc-event "Scans folder off"; echo ok ;;
+sort) do_sort "${2:-}" ;;
+list)
+	mounted || { echo '{"scans":[]}'; exit 0; }
+	printf '{"scans":['
+	find $B -mindepth 4 -maxdepth 4 -type f ! -path "$IN/*" -exec stat -c '%Y %s %n' {} + 2>/dev/null | sort -rn | head -n 500 | \
+	awk -v b="$B/" 'BEGIN{s=""} { t=$1; sz=$2; p=$0; sub(/^[0-9]+ [0-9]+ /, "", p); p=substr(p, length(b) + 1); gsub(/\\/,"\\\\",p); gsub(/"/,"\\\"",p);
+		printf "%s{\"path\":\"%s\",\"time\":%d,\"size\":%d}", s, p, t, sz; s="," }'
+	printf ']}\n' ;;
+delete)
+	p=${2:-}
+	case "$p" in ""|/*|*..*|.*|*/.*) die "not a scan" ;; esac
+	f="$B/$p"; [ -f "$f" ] || die "no such scan"
+	rm -f -- "$f" && /usr/sbin/oc-event "Scan deleted: $p"
+	d=$(dirname "$f"); while [ "$d" != "$B" ] && rmdir "$d" 2>/dev/null; do d=$(dirname "$d"); done
+	echo ok ;;
+wipe)
+	smbpasswd -x scanner >/dev/null 2>&1
+	rm -rf $PQ $PLOG
+	uci -q set opencapsule.scans.enabled=0; uci -q set opencapsule.scans.push_enabled=0; uci -q commit opencapsule; reload ;;
+*) die "usage: oc-scans status|enable IP|disable|password|sort|list|delete PATH|wipe" ;;
+esac
+exit 0

@@ -1,0 +1,6 @@
+*/15 * * * * /usr/sbin/a1470-tmscan
+17 */6 * * * [ $(date +\%Y) -ge 2025 ] && /usr/sbin/a1470-rtc save
+23 * * * * /usr/sbin/oc-timesync
+41 3 * * * /usr/sbin/oc-cert renew-check
+* * * * * /usr/sbin/oc-setupgate apply
+*/10 * * * * /usr/sbin/oc-logsave

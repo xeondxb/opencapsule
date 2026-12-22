@@ -1,0 +1,34 @@
+#!/bin/sh /etc/rc.common
+# A1470 replacement for OpenWrt's sysfixtime (OpenCapsule).
+# The DS1307 keeps Apple's year base (1970), so hwclock must never touch it;
+# /usr/sbin/a1470-rtc reads and writes it the Apple way.
+START=00
+STOP=90
+
+boot() {
+	/usr/sbin/a1470-rtc load
+	local maxtime="$(find_max_time)"
+	local curtime="$(date +%s)"
+	# never run behind the newest file in /etc (same rule as OpenWrt's sysfixtime)
+	[ -n "$maxtime" ] && [ "$curtime" -lt "$maxtime" ] && date -s @$maxtime >/dev/null
+	return 0
+}
+
+start() {
+	/usr/sbin/a1470-rtc load
+	return 0
+}
+
+stop() {
+	# only a plausible system time is written (checked inside a1470-rtc)
+	/usr/sbin/a1470-rtc save
+	return 0
+}
+
+find_max_time() {
+	local file newest
+	for file in $( find /etc -type f ) ; do
+		[ -z "$newest" -o "$newest" -ot "$file" ] && newest=$file
+	done
+	[ "$newest" ] && date -r "$newest" +%s
+}

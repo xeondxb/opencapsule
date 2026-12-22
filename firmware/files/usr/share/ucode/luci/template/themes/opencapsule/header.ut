@@ -1,0 +1,75 @@
+{#
+ OpenCapsule theme (OpenCapsule), based on the structure of LuCI's bootstrap theme
+ (Apache-2.0). Reuses bootstrap's stylesheet and overrides its variables in oc.css.
+-#}
+{%
+	import { getuid, getspnam } from 'luci.core';
+	const boardinfo = ubus.call('system', 'board');
+	http.prepare_content('text/html; charset=UTF-8');
+-%}
+<!DOCTYPE html>
+<html lang="{{ dispatcher.lang }}" data-darkmode="false">
+	<head>
+		<meta charset="utf-8">
+		<title>{{ striptags(`${boardinfo.hostname ?? '?'}${dispatched?.title ? ` | ${_(dispatched.title)}` : ''}`) }}</title>
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light">
+		<link rel="stylesheet" href="/luci-static/bootstrap/cascade.css">
+		<link rel="stylesheet" href="{{ media }}/oc.css">
+		<link rel="icon" href="/luci-static/bootstrap/logo.svg" sizes="any">
+		{% if (node?.css): %}<link rel="stylesheet" href="{{ resource }}/{{ node.css }}">{% endif %}
+		{% if (css): %}<style title="text/css">{{ css }}</style>{% endif %}
+		<script>(function(d) { var m = 'normal', t = 'teal'; try { m = localStorage.getItem('oc-mode') || m; t = localStorage.getItem('oc-theme') || t; } catch (e) {} d.dataset.ocMode = m; d.dataset.theme = t; d.dataset.darkmode = (t == 'dark') ? 'true' : 'false'; })(document.documentElement);</script>
+		{% if (!no_luci_js): /* the sign-in page has no session: LuCI's scripts would only log "Access denied" */ %}
+		<script src="{{ dispatcher.build_url('admin/translations', dispatcher.lang) }}"></script>
+		<script src="{{ resource }}/cbi.js"></script>
+		{% endif %}
+	</head>
+	<body class="oc lang_{{ dispatcher.lang }} {{ entityencode(striptags(node?.title ?? ''), true) }}" data-page="{{ entityencode(join('-', ctx.request_path), true) }}">
+		{% if (!blank_page): %}
+		<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><symbol id="oc-i-home" viewBox="0 0 24 24"><path d="M4 11l8-6 8 6v8a1 1 0 0 1-1 1h-4v-5h-6v5H5a1 1 0 0 1-1-1z"/></symbol><symbol id="oc-i-backup" viewBox="0 0 24 24"><path d="M12 7v5l3 2"/><path d="M4.5 9A8 8 0 1 1 4 12"/><path d="M4 5v4h4"/></symbol><symbol id="oc-i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 6.8a7.5 7.5 0 1 0 11.4 0"/></symbol><symbol id="oc-i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.5a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.4"/><path d="M12 17h.01"/></symbol><symbol id="oc-i-net" viewBox="0 0 24 24"><rect x="4" y="8" width="16" height="10" rx="1.5"/><path d="M8 18v-3h8v3M9 12h.01M12 12h.01M15 12h.01M12 5v3"/></symbol><symbol id="oc-i-chip" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 4v3M14 4v3M10 17v3M14 17v3M4 10h3M4 14h3M17 10h3M17 14h3"/></symbol><symbol id="oc-i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 1.8"/></symbol><symbol id="oc-i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/></symbol><symbol id="oc-i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5M14 9l2 2"/></symbol><symbol id="oc-i-update" viewBox="0 0 24 24"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5"/><path d="M4.5 14v4a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></symbol><symbol id="oc-i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="9" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/></symbol><symbol id="oc-i-disk" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2.5"/><circle cx="12" cy="12" r="3.5"/><path d="M16.5 16.5h.01"/></symbol><symbol id="oc-i-temp" viewBox="0 0 24 24"><path d="M10 14.5V5a2 2 0 0 1 4 0v9.5a3.5 3.5 0 1 1-4 0z"/><path d="M12 10v6"/></symbol><symbol id="oc-i-laptop" viewBox="0 0 24 24"><rect x="5" y="5.5" width="14" height="9.5" rx="1.5"/><path d="M3 18.5h18"/></symbol><symbol id="oc-i-desktop" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="11.5" rx="1.5"/><path d="M10 16l-1 3.5h6L14 16"/></symbol><symbol id="oc-i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></symbol><symbol id="oc-i-scan" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M4 13h16"/></symbol><symbol id="oc-i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4L18 18M6 18l1.6-1.6M16.4 7.6L18 6"/></symbol><symbol id="oc-i-list" viewBox="0 0 24 24"><path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/></symbol><symbol id="oc-i-out" viewBox="0 0 24 24"><path d="M14 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4"/><path d="M10 8l-4 4 4 4M6 12h9"/></symbol><symbol id="oc-i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol></defs></svg>
+		<div class="oc-app">
+		<nav class="oc-rail" id="oc-side" aria-label="{{ _('Main menu') }}">
+			<a class="oc-brand oc-light" href="/"><span class="oc-dot" aria-hidden="true"></span>{{ striptags(boardinfo.hostname ?? '?') }}</a>
+			<p class="oc-status oc-light" role="status" aria-live="polite"><span class="oc-light-text"></span></p>
+			<ul id="oc-menu"></ul>
+			<div class="oc-rail-foot">
+				<div class="oc-mode" role="group" aria-label="{{ _('Menu mode') }}">
+					<button type="button" data-mode="normal">{{ _('Normal') }}</button>
+					<button type="button" data-mode="advanced">{{ _('Advanced') }}</button>
+				</div>
+				<label class="oc-theme">{{ _('Theme') }}
+					<select id="oc-theme">
+						<option value="teal">{{ _('Teal') }}</option>
+						<option value="blue">{{ _('Blue') }}</option>
+						<option value="light">{{ _('Light') }}</option>
+						<option value="dark">{{ _('Dark') }}</option>
+					</select>
+				</label>
+			</div>
+		</nav>
+		<div class="oc-main">
+		<header class="oc-top">
+			<a class="oc-brand oc-light" href="/"><span class="oc-dot" aria-hidden="true"></span>{{ striptags(boardinfo.hostname ?? '?') }}</a>
+			<span class="oc-status oc-light"><span class="oc-light-text"></span></span>
+		</header>
+		<main id="maincontent" class="container">
+			{% if (getuid() == 0 && getspnam('root')?.pwdp === ''): %}
+				<div class="alert-message warning">
+					<h4>{{ _('No admin password yet') }}</h4>
+					<p>{{ _('Anyone on your network can change this box until you set one.') }}</p>
+					{% if (dispatcher.lookup("admin/system/admin")): %}
+					<div class="right"><a class="btn" href="{{ dispatcher.build_url("admin/system/admin") }}">{{ _('Set the admin password') }}</a></div>
+					{% endif %}
+				</div>
+			{% endif %}
+			{% if (boardinfo.rootfs_type == "initramfs"): %}
+				<div class="alert-message notice oc-ram">
+					<p>{{ _('Test system running from memory: settings changed here are lost at the next restart.') }}</p>
+				</div>
+			{% endif %}
+			<noscript><div class="alert-message warning"><p>{{ _('This page needs JavaScript.') }}</p></div></noscript>
+			<div id="oc-advnote" class="alert-message notice" hidden></div>
+			<div id="indicators" class="oc-indicators"></div>
+			<div id="tabmenu" style="display:none"></div>
+		{% endif %}

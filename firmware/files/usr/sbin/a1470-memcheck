@@ -1,0 +1,43 @@
+#!/usr/bin/ucode
+// Memory reservation check for the Apple AirPort Time Capsule A1470 (OpenCapsule).
+//
+// On this board PCI address 0x0000-0x7FFF (the PCIe root port's BAR0) is redirected by the
+// bootloader to SoC registers, so disk DMA into RAM 0x0000-0x7FFF never reaches RAM and
+// overwrites chip registers instead. Our device tree reserves that RAM
+// (/memreserve/ 0x00000000 0x00008000). A system or image without it must never touch a
+// backup disk. See docs/stage4_apple_hw_facts.md section 11.
+//
+// a1470-memcheck            check the device tree the running kernel booted with
+// a1470-memcheck <file>     check the (last) device tree found in a file (kernel image)
+// Exit 0 = reservation present, 1 = missing, 2 = no device tree found.
+import * as fs from 'fs';
+
+const NEED_END = 0x8000;
+const file = ARGV[0] ?? '/sys/firmware/fdt';
+const d = fs.readfile(file);
+if (d == null) { print(`a1470-memcheck: cannot read ${file}\n`); exit(2); }
+
+const MAGIC = '\xd0\x0d\xfe\xed';
+let off = -1, base = 0;
+while (true) { // the last device tree in the file (an image ends with stub + zImage + DTB)
+	const i = index(substr(d, base), MAGIC);
+	if (i < 0) break;
+	off = base + i; base = off + 1;
+}
+if (off < 0) { print(`a1470-memcheck: no device tree in ${file}\n`); exit(2); }
+
+function be32(o) { return (ord(d, o) << 24) | (ord(d, o + 1) << 16) | (ord(d, o + 2) << 8) | ord(d, o + 3); }
+const total = be32(off + 4), rsv = be32(off + 16);
+if (total < 40 || rsv < 40 || rsv >= total || off + total > length(d)) { print(`a1470-memcheck: device tree header not valid in ${file}\n`); exit(2); }
+
+let ok = false, list = [];
+for (let p = off + rsv; p + 16 <= off + total; p += 16) {
+	const ahi = be32(p), alo = be32(p + 4), shi = be32(p + 8), slo = be32(p + 12);
+	if (!ahi && !alo && !shi && !slo) break;
+	push(list, sprintf('0x%08x+0x%x', alo, slo));
+	if (ahi == 0 && shi == 0 && alo == 0 && slo >= NEED_END) ok = true;
+}
+const what = length(list) ? join(' ', list) : 'none';
+if (ok) { print(`a1470-memcheck: OK, low 32 KiB reserved (memreserve: ${what}) in ${file}\n`); exit(0); }
+print(`a1470-memcheck: MISSING reservation of RAM 0x0000-0x7FFF (memreserve: ${what}) in ${file}\n`);
+exit(1);

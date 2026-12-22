@@ -1,0 +1,39 @@
+#!/bin/sh
+# oc-setupgate apply   (OpenCapsule first-setup gate)
+# While root has no password, no admin login is possible from any address: every rpcd "login"
+# section is removed (rpcd reads /etc/config/rpcd at each login), and open sessions are closed.
+# The only thing an unauthenticated browser may do then is "oc-setup set_admin_password"
+# (ACL /usr/share/rpcd/acl.d/oc-setup.json), which works only while the password is empty.
+# Once a password exists, the standard login (root, shadow password) is put back.
+# Called at boot, by oc-reset, by oc-setup after the password is set, and every minute by cron.
+log() { logger -t opencapsule "setup gate: $*"; }
+pw=$(sed -n 's/^root:\([^:]*\):.*/\1/p' /etc/shadow)
+have_login() { uci -q show rpcd | grep -q '=login$'; }
+case "$1" in
+apply)
+	if [ -z "$pw" ]; then
+		if have_login; then
+			while uci -q delete rpcd.@login[0]; do :; done
+			uci commit rpcd
+			log "no admin password: admin login closed until it is set"
+		fi
+		# close every open admin session (ignore errors: none open)
+		for s in $(ubus call session list 2>/dev/null | sed -n 's/.*"ubus_rpc_session": "\([0-9a-f]*\)".*/\1/p'); do
+			ubus call session destroy "{\"ubus_rpc_session\":\"$s\"}" >/dev/null 2>&1
+		done
+	elif ! have_login; then
+		uci -q batch >/dev/null <<-'B'
+			add rpcd login
+			set rpcd.@login[-1].username='root'
+			set rpcd.@login[-1].password='$p$root'
+			add_list rpcd.@login[-1].read='*'
+			add_list rpcd.@login[-1].write='*'
+			commit rpcd
+		B
+		log "admin password set: admin login open"
+	fi
+	;;
+state) [ -z "$pw" ] && echo setup || echo normal ;;
+*) echo "usage: oc-setupgate apply|state" >&2; exit 1 ;;
+esac
+exit 0

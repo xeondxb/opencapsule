@@ -1,0 +1,115 @@
+#!/bin/sh
+# Data disk mount with a check after an unexpected stop (OpenCapsule).
+# The box mounts the backup disk itself (the fstab entry is disabled), so it can decide how:
+#  - clean last stop: mount read-write as before;
+#  - unclean last stop (crash reboot, power cut: ext4 "needs_recovery" is still set):
+#    mount read-only (ext4 replays its journal, its normal recovery), keep the Time Machine
+#    share off, run "e2fsck -fn" (read-only check); clean -> read-write and share on;
+#    problems -> stays read-only, share off, amber light, the web admin says so;
+#  - memory self-check failed: read-only without journal replay, share off (a1470-memcheck).
+# State for the web admin, the light and the share guard: /tmp/oc-diskcheck.json
+#   oc-diskguard boot        run at boot (init script START=11, before fstab)
+#   oc-diskguard status      print the state file
+#   oc-diskguard ioerror     the disk turned read-only by itself (errors=remount-ro): hold the share
+LABEL=tcdata; MNT=/mnt/tcdata; SYS=/mnt/ocsys; OPTS=noatime,nodev,nosuid,noexec,errors=remount-ro
+STATE=/tmp/oc-diskcheck.json; LOG=/tmp/oc-diskcheck.log
+
+# boot runs before the log service: the kernel log keeps the line for logread
+say() { echo "oc-diskguard: $*" > /dev/kmsg; }
+state() { # state reason [summary]
+	printf '{"state":"%s","reason":"%s","since":%s,"summary":"%s"}\n' "$1" "$2" "$(date +%s)" "$(echo "$3" | tr -d '"\\' | tr '\n' ' ')" > $STATE.tmp && mv $STATE.tmp $STATE
+}
+# a labelled partition on the INTERNAL (SATA) disk only: a USB stick with the same label is ignored
+internal() { local d=${1#/dev/}; d=${d%%[0-9]*}; case "$(readlink -f /sys/block/$d)" in */ata*) return 0 ;; esac; return 1; }
+find_label() { # label [type]
+	local dev
+	for dev in $(block info 2>/dev/null | grep "LABEL=\"$1\"" | cut -d: -f1 | grep '^/dev/sd[a-z][0-9]'); do
+		internal $dev && { echo $dev; return 0; }
+	done
+}
+find_dev() { find_label $LABEL; }
+find_swap() { # swap partition on the internal disk (label ocswap, or type swap)
+	local dev
+	for dev in $(block info 2>/dev/null | grep 'TYPE="swap"' | cut -d: -f1 | grep '^/dev/sd[a-z][0-9]'); do
+		internal $dev && { echo $dev; return 0; }
+	done
+}
+# system area (logs, graphs): small ext4 "ocsys"; repaired automatically (e2fsck -p) since it
+# holds no backups; swap only when switched on (opencapsule.disk.swap, default on)
+extras() {
+	local s w
+	s=$(find_label ocsys)
+	if [ -n "$s" ] && ! grep -q " $SYS " /proc/mounts; then
+		mkdir -p $SYS
+		e2fsck -p "$s" >/dev/null 2>&1; [ $? -ge 4 ] && say "system area $s: e2fsck -p found problems it could not fix"
+		mount -t ext4 -o $OPTS "$s" $SYS && mkdir -p $SYS/logs $SYS/data || say "mount of system area $s failed"
+	fi
+	# way back (Phase 3): keep a copy of the running firmware and the one before it (in the background)
+	[ -n "$OC_NO_EVENT" ] || ( /usr/sbin/oc-firmware save ) </dev/null >/dev/null 2>&1 &
+	w=$(find_swap)
+	if [ -n "$w" ] && [ "$(uci -q get opencapsule.disk.swap)" != 0 ] && ! grep -q "^$w " /proc/swaps; then
+		swapon "$w" && say "swap on $w" || say "swapon $w failed"
+	fi
+}
+
+noncq() { # disk commands one at a time before anything is mounted (docs/build10_ncq_freeze.md)
+	local d=${1#/dev/}; d=${d%%[0-9]*}; local q=/sys/block/$d/device/queue_depth
+	[ -w $q ] && [ "$(cat $q)" != 1 ] && echo 1 > $q && say "$d: queue depth 1 (NCQ off)"
+}
+
+check_bg() { # dev: read-only check, then share on or hold
+	local dev=$1 rc out
+	e2fsck -fn "$dev" > $LOG 2>&1; rc=$?
+	out=$(tail -n 1 $LOG)
+	if [ $rc -eq 0 ] && mount -o remount,rw "$MNT"; then
+		say "check clean ($out): disk read-write, backup share on"
+		rm -f $STATE
+		/etc/init.d/samba4 running >/dev/null 2>&1 || /etc/init.d/samba4 start >/dev/null 2>&1
+	else
+		say "check found problems (e2fsck -n exit $rc): disk stays read-only, backup share off"
+		/usr/sbin/oc-event "Disk check after an unexpected stop found problems: backups paused" 
+		state failed unclean "e2fsck -n exit $rc: $out"
+		/etc/init.d/samba4 stop >/dev/null 2>&1
+	fi
+}
+
+boot() {
+	local dev i=0 feat
+	[ -n "$OC_NO_EVENT" ] || /usr/sbin/oc-event "Box started ($(. /etc/openwrt_release; echo "$DISTRIB_DESCRIPTION"))"
+	mkdir -p $MNT
+	while dev=$(find_dev); [ -z "$dev" ] && [ $i -lt 15 ]; do sleep 1; i=$((i + 1)); done
+	[ -n "$dev" ] || { say "no disk labelled $LABEL"; return 0; }
+	noncq "$dev"
+	[ -f /tmp/a1470-memcheck-failed ] || extras
+	grep -q " $MNT " /proc/mounts && return 0
+	if [ -f /tmp/a1470-memcheck-failed ]; then
+		mount -t ext4 -o ro,noload,$OPTS "$dev" $MNT; state locked memcheck "memory self-check failed"
+		return 0
+	fi
+	# unclean: journal not closed (crash, power cut) or ext4 recorded an error (oc-extstate reads
+	# the superblock; the box has no dumpe2fs)
+	feat=$(/usr/sbin/oc-extstate "$dev")
+	case "$feat" in
+	recovery|errors|unknown)
+		state checking unclean "the box did not stop cleanly last time ($feat)"
+		say "$dev not clean ($feat: crash, power cut or earlier error): read-only, backup share off, checking"
+		if mount -t ext4 -o ro,$OPTS "$dev" $MNT; then
+			( check_bg "$dev" ) </dev/null >/dev/null 2>&1 &
+		else
+			state failed unclean "read-only mount failed"; say "read-only mount of $dev failed"
+		fi ;;
+	*)
+		mount -t ext4 -o $OPTS "$dev" $MNT || say "mount of $dev failed" ;;
+	esac
+}
+
+case "$1" in
+	boot) boot ;;
+	ioerror) # called by a1470-fand when the mounted disk turned read-only by itself
+		state failed ioerror "the file system switched to read-only after a disk error"
+		say "disk error: file system is read-only, backup share off"
+		/usr/sbin/oc-event "Disk error: the backup disk switched to read-only, backups paused"
+		/etc/init.d/samba4 stop >/dev/null 2>&1 ;;
+	status) cat $STATE 2>/dev/null || echo '{"state":"ok"}' ;;
+	*) echo "usage: oc-diskguard boot|status|ioerror"; exit 1 ;;
+esac

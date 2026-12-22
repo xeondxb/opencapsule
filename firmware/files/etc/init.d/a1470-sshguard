@@ -1,0 +1,5 @@
+#!/bin/sh /etc/rc.common
+# Applies the A1470 SSH policy before dropbear starts (START=19).
+START=18
+boot() { /usr/sbin/a1470-sshguard boot; }
+start() { /usr/sbin/a1470-sshguard; }

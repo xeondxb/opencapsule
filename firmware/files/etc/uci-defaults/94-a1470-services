@@ -1,0 +1,9 @@
+#!/bin/sh
+# Enable the A1470 services (OpenCapsule)
+/etc/init.d/a1470-memcheck enable
+/etc/init.d/oc-diskguard enable
+/etc/init.d/a1470-sshguard enable
+/etc/init.d/a1470-tmscan enable
+/etc/init.d/cron enable
+/etc/init.d/sysfixtime enable
+exit 0

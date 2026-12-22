@@ -1,0 +1,350 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/*
+ * OpenCapsule box, A1470 hardware (5th generation, 2013), board 820-3403-C.
+ * SoC Broadcom BCM53018 (Northstar, BCM5301x family), 256 MiB RAM.
+ *
+ * Draft 1 (2026-12-17) for goal 1: OpenWrt initramfs from RAM, console 115200,
+ * wired network. Wi-Fi (2x BCM4360 on PCIe 0/1) intentionally left without a driver.
+ *
+ * Every value marked GUESS is listed in docs/stage4_build.md section 5.
+ * Sources of the known values: backups/2026-12-09/survey/dmesg.txt (NetBSD 7.9.1),
+ * the CFE NVRAM block (flash4+0x80000) and the CFE code (analysis/cfe_main.bin).
+ *
+ * SPI flash (MX25L25635F): partitions in a1470-flash-partitions.dtsi. Bootloader, NVRAM,
+ * board data and Apple config are always read-only; the OpenWrt partitions are read-only
+ * too unless the image is built with A1470_FLASH_RW (flash install builds only).
+ */
+
+/dts-v1/;
+
+/*
+ * Keep physical RAM 0x0000-0x7FFF out of use. The PCIe root ports' BAR0 sits at
+ * PCI address 0 and is an inbound window of 8 x 4 KiB onto SoC registers
+ * (IMAP0: 0x18000000 ChipCommon, 0x18001000, 0x18012000 PCIe core, 0x18000000,
+ * 0xffff1000), so a disk DMA "into RAM" at 0x0000-0x7FFF lands in those
+ * registers instead: the buffer keeps stale data and the registers are
+ * overwritten. Kernel 6.12.122 put an ext4 buffer in page 0 and refused to
+ * mount a healthy disk. Found 2026-12-18; see docs/stage4_apple_hw_facts.md
+ * section 11 and docs/sessions/2026-12-18.md items 20-24.
+ */
+/memreserve/ 0x00000000 0x00008000;
+
+#include "bcm5301x.dtsi"
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	compatible = "apple,a1470", "brcm,bcm53018", "brcm,bcm4708";
+	model = "OpenCapsule A1470";
+
+	aliases {
+		serial0 = &uart0;
+		/* OpenWrt status LED roles (diag.sh) */
+		led-boot = &led_amber;
+		led-failsafe = &led_amber;
+		led-upgrade = &led_amber;
+		led-running = &led_green;
+	};
+
+	chosen {
+		/* earlycon prints from the first kernel instructions onwards.
+		 * panic=10: reboot 10 s after a kernel panic, from the first moment of boot.
+		 * NCQ off is not set here: libata is a module, its option lives in /etc/modules.conf
+		 * (docs/build10_ncq_freeze.md). */
+		bootargs = "console=ttyS0,115200n8 earlycon root=/dev/mtdblock7 rootfstype=squashfs panic=10";
+		stdout-path = "serial0:115200n8";
+	};
+
+	/*
+	 * Two Cortex-A9 cores (build 7, 2026-12-18). Apple's kernel has bcm53xx_cpu1_powerdown,
+	 * so CPU1 exists but Apple never used it. CFE starts OpenWrt directly, so CPU1 still
+	 * waits in CFE's loop for the start address at 0xffff0400 (same as bcm4708.dtsi).
+	 */
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		enable-method = "brcm,bcm-nsp-smp";
+
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a9";
+			next-level-cache = <&L2>;
+			reg = <0x0>;
+		};
+
+		cpu@1 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a9";
+			next-level-cache = <&L2>;
+			secondary-boot-reg = <0xffff0400>;
+			reg = <0x1>;
+		};
+	};
+
+	/*
+	 * The SoC's own temperature sensor (brcm,ns-thermal) reads raw 0 = 418 C on this board,
+	 * which made the kernel order an emergency shutdown 0.8 s into boot (build 6,
+	 * 2026-12-18). Its zone is removed and the sensor disabled; the EMC1414 on I2C is the
+	 * temperature source (a1470-fand: fan, fault light, safe shutdown).
+	 */
+	thermal-zones {
+		/delete-node/ cpu-thermal;
+	};
+
+	/*
+	 * 256 MiB ("total memory = 256 MB"). Northstar maps the first 128 MiB at 0x0 and all
+	 * of DRAM at 0x80000000, so the second 128 MiB is 0x88000000 (NetBSD's PCIe inbound
+	 * windows 0x80000000/0x88000000 match). Loaded by CFE at 0x8C000000 the kernel runs
+	 * from 0x88000000 and Linux uses only the upper range (first boot 2026-12-17: 128 MiB).
+	 * Fix: openwrt/a1470-lowmem-stub.S in front of the zImage moves it to 0x02000000
+	 * before it starts, so PHYS_OFFSET = 0 and both banks are used.
+	 */
+	memory@0 {
+		device_type = "memory";
+		reg = <0x00000000 0x08000000>,
+		      <0x88000000 0x08000000>;
+	};
+
+	/*
+	 * Apple CFE NVRAM ("FLSH" block) at SPI flash offset 0x80000, read through the
+	 * read-only BSPI memory window at 0x1e000000. Gives the real MAC (et0macaddr).
+	 * Read-only: the brcm,nvram driver only reads; no MTD/SPI-NOR is enabled.
+	 */
+	nvram@1e080000 {
+		compatible = "brcm,nvram";
+		reg = <0x1e080000 0x10000>;
+
+		et0macaddr: et0macaddr {
+			#nvmem-cell-cells = <1>;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys";
+
+		/* Reset button: CCA GPIO 22, active low with pull-up (PROVEN, stage4_apple_hw_facts.md section 6). */
+		button-reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&chipcommon 22 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/*
+	 * Front status LED (docs/stage4_apple_hw_facts.md section 3, PROVEN from Apple's
+	 * ACPd and kernel): amber = CCA GPIO 10, green = CCA GPIO 11, both active low.
+	 * Pins 10/11 are also the PWM2/PWM3 pins, so the PWM pinmux takes pwm0 only.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led_amber: led-amber {
+			color = <LED_COLOR_ID_AMBER>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&chipcommon 10 GPIO_ACTIVE_LOW>;
+			default-state = "on";
+		};
+
+		led_green: led-green {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&chipcommon 11 GPIO_ACTIVE_LOW>;
+			default-state = "off";
+		};
+	};
+
+	/*
+	 * Fan (section 5, PROVEN): PWM channel 0, Apple's period register = 200 counts with
+	 * prescale 0. The PWM node is clocked from &osc (25 MHz) in bcm-ns.dtsi, so 8000 ns
+	 * gives exactly 200 counts. Tachometer = CCA GPIO 7, 2 pulses per revolution.
+	 * Speed is set by /usr/sbin/a1470-fand (minimum 57/255 as Apple; full speed if a
+	 * sensor fails). pwm-fan starts at full speed until the daemon runs (fail-safe).
+	 */
+	fan: pwm-fan {
+		compatible = "pwm-fan";
+		pwms = <&pwm 0 8000 0>;
+		interrupts-extended = <&chipcommon 7 IRQ_TYPE_EDGE_FALLING>;
+		pulses-per-revolution = <2>;
+		cooling-levels = <57 100 150 200 255>;
+		#cooling-cells = <2>;
+	};
+};
+
+/* Console: com0 = ns16550a at chipcommon 0x18000300, 115200 (CFE and NetBSD) */
+&uart0 {
+	status = "okay";
+	/*
+	 * GUESS: clock from the default iprocslow clock. If the console prints garbage,
+	 * use clock-frequency = <62500000>; /delete-property/ clocks; as on the MR32.
+	 */
+};
+
+&uart1 {
+	/* com1 exists (NetBSD com1), purpose unknown; not needed for goal 1 */
+	status = "disabled";
+};
+
+/* I2C bus (bcmi2c0 / iic0) */
+&i2c0 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinmux_i2c>;
+	clock-frequency = <100000>;
+
+	/*
+	 * No EEPROM node: NetBSD attaches seeprom0 at 0x50 without probing the bus, and
+	 * Linux found nothing at 0x50 on 2026-12-17 (probably not fitted).
+	 */
+
+	/*
+	 * DS1307 real-time clock at 0x68 (dsrtc0). Deliberately NOT described: Apple stores the
+	 * year as years since 1970, Linux's rtc-ds1307 assumes 2000, and the kernel would write
+	 * its convention back (RTC_SYSTOHC) once NTP syncs. /usr/sbin/a1470-rtc reads and writes
+	 * the chip over /dev/i2c-0 in Apple's format (build 8, 2026-12-18).
+	 */
+
+	/*
+	 * EMC1413 temperature sensor (internal + 3 external diodes in NetBSD, so the
+	 * register map of an EMC1414). NetBSD reports "addr 0x7c". GUESS: 7-bit 0x7c taken
+	 * literally (outside the usual 0x08-0x77 scan range); the alternative is 0x3e
+	 * (0x7c as an 8-bit address). Check with `i2cdetect -y -a 0` from the running system.
+	 */
+	temperature-sensor@7c {
+		compatible = "smsc,emc1414";
+		reg = <0x7c>;
+	};
+};
+
+/* PWM block: only the pwm0 pin (fan); pins 9-11 stay GPIO (pin 10/11 = LEDs). */
+&pinctrl {
+	pinmux_pwm0: pwm0-pins {
+		groups = "pwm0_grp";
+		function = "pwm";
+	};
+};
+
+&pwm {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinmux_pwm0>;
+};
+
+/*
+ * Board GPIOs set as Apple's GPIO_Setup does (section 2):
+ * GPIO 6 = hard-disk power, LOW = on (PROVEN); GPIO 2 and 23 driven high (PROVEN level,
+ * role unknown). Held by hogs from the moment the GPIO driver loads.
+ */
+&chipcommon {
+	hdd-power-hog {
+		gpio-hog;
+		gpios = <6 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "hdd-power-on";
+	};
+
+	gpio2-hog {
+		gpio-hog;
+		gpios = <2 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "apple-gpio2-high";
+	};
+
+	gpio23-hog {
+		gpio-hog;
+		gpios = <23 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "apple-gpio23-high";
+	};
+};
+
+/*
+ * Switch (Broadcom SRAB, b53 driver lists brcm,bcm53018-srab).
+ * Port roles from CFE NVRAM: vlan1ports="0 1 2 5*" (LAN), vlan2ports="3 5u" (WAN),
+ * CPU on port 5 (gmac0). GUESS: which front socket is which port number.
+ */
+&srab {
+	compatible = "brcm,bcm53018-srab", "brcm,bcm5301x-srab";
+	status = "okay";
+
+	ports {
+		port@0 {
+			label = "lan1";
+		};
+
+		port@1 {
+			label = "lan2";
+		};
+
+		port@2 {
+			label = "lan3";
+		};
+
+		port@3 {
+			label = "wan";
+			/* own MAC for the WAN side: NVRAM et0macaddr + 1 (as Luxul boards do) */
+			nvmem-cells = <&et0macaddr 1>;
+			nvmem-cell-names = "mac-address";
+		};
+
+		port@4 {
+			/* not in either NVRAM VLAN list: unused */
+			status = "disabled";
+		};
+
+		port@5 {
+			label = "cpu";
+
+			fixed-link {
+				speed = <1000>;
+				full-duplex;
+			};
+		};
+
+		port@7 {
+			status = "disabled";
+		};
+
+		port@8 {
+			status = "disabled";
+		};
+	};
+};
+
+/*
+ * GMACs. CFE uses et0 (et0phyaddr=30, et0mdcport=0) and Linux uses gmac0 <-> switch
+ * port 5. NetBSD uses two controllers (bcmeth1 = port 0, bcmeth0 = port 2 in "2 Gbps
+ * mode"); for goal 1 one 1 Gb/s CPU link is enough.
+ */
+&gmac0 {
+	nvmem-cells = <&et0macaddr 0>;
+	nvmem-cell-names = "mac-address";
+};
+
+&gmac1 {
+	status = "disabled";
+};
+
+&gmac2 {
+	status = "disabled";
+};
+
+&gmac3 {
+	status = "disabled";
+};
+
+/*
+ * PCIe: bcmpax0/1 = Wi-Fi (bwl0/bwl1, BCM4360, no driver packaged), bcmpax2 = ASM1061
+ * SATA (vendor 0x1b21, product 0x0611) -> generic AHCI. The Northstar PCIe controllers
+ * are found on the BCMA bus, so no extra nodes are needed here.
+ * NOTE: NetBSD prints "GPIO hd power down/up": the disk power is switched by a GPIO
+ * (pin unknown, GUESS: left as CFE set it).
+ */
+
+/* SPI flash partitions (docs/stage4_build.md section 9). Read-only unless A1470_FLASH_RW. */
+#include "a1470-flash-partitions.dtsi"
+
+/* SoC sensor not usable on this board (see thermal-zones above) */
+&thermal {
+	status = "disabled";
+};

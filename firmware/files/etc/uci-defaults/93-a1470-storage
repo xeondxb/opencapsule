@@ -1,0 +1,53 @@
+#!/bin/sh
+# Storage, backup share and disk sleep for the A1470 (OpenCapsule).
+# Data disk: one ext4 file system labelled "tcdata", mounted at /mnt/tcdata.
+# Time Machine: one folder per user (/mnt/tcdata/TimeMachine/<user>), each with its own
+# size limit through Samba's "fruit:time machine max size" (applies per user, since the
+# share path contains %U).
+
+# 1. mount by label, never by device name; no auto-mount of other disks
+uci -q get fstab.tcdata >/dev/null || {
+	uci set fstab.tcdata=mount
+	uci set fstab.tcdata.label='tcdata'
+	uci set fstab.tcdata.target='/mnt/tcdata'
+	uci set fstab.tcdata.fstype='ext4'
+	uci set fstab.tcdata.options='noatime,nodev,nosuid,noexec'
+}
+# The disk is mounted by oc-diskguard (it checks the disk after an unexpected stop before
+# backups resume), so the fstab entry stays as a record but does not mount it.
+uci set fstab.tcdata.enabled='0'
+uci -q set fstab.@global[0].anon_mount='0'
+uci -q set fstab.@global[0].auto_mount='0'
+uci -q set fstab.@global[0].check_fs='0'
+
+# 2. Samba: global options come from /etc/samba/smb.conf.template
+uci -q set samba4.@samba[0].interface='lan'
+uci -q set samba4.@samba[0].macos='1'
+uci -q set samba4.@samba[0].disable_netbios='1'
+uci -q set samba4.@samba[0].description='OpenCapsule'
+uci -q get samba4.timemachine >/dev/null || {
+	uci set samba4.timemachine=sambashare
+	uci set samba4.timemachine.name='Backups'
+	uci set samba4.timemachine.path='/mnt/tcdata/TimeMachine/%U'
+	uci set samba4.timemachine.users='@tmusers'
+	uci set samba4.timemachine.read_only='no'
+	uci set samba4.timemachine.browseable='yes'
+	uci set samba4.timemachine.guest_ok='no'
+	uci set samba4.timemachine.create_mask='0600'
+	uci set samba4.timemachine.dir_mask='0700'
+	uci set samba4.timemachine.timemachine='1'
+	uci set samba4.timemachine.timemachine_maxsize='1000'
+}
+# Windows image backups later (separate share, not active yet): see docs/windows_share_placeholder.md
+
+# no Apple product names anywhere in the product; the share is "Backups"
+# (also on boxes updated with settings kept)
+uci set samba4.timemachine.name='Backups'
+
+# 3. Time Machine users group (members are created by a1470-tmuser)
+grep -q '^tmusers:' /etc/group || echo 'tmusers:x:1000:' >> /etc/group
+
+# 4. disk sleep: oc-diskidle (96-oc-phase2), hd-idle is no longer in the image
+
+uci commit fstab; uci commit samba4
+exit 0

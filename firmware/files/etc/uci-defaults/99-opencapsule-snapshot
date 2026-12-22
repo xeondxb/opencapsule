@@ -1,0 +1,13 @@
+#!/bin/sh
+# Keep the first-boot network, DHCP and firewall settings: the reset button's network
+# stage and "Restore defaults" on the Network page put these back.
+# Taken once at the first install; an update with settings kept keeps the snapshot (kept by
+# /lib/upgrade/keep.d/opencapsule) instead of taking the user's settings as "defaults".
+# /etc/oc/configured marks a configured box: the first-boot defaults (90, 92) then leave the user's
+# settings alone on later updates.
+if ! [ -f /etc/oc/configured ] || ! [ -f /etc/opencapsule/defaults/network ]; then
+	mkdir -p /etc/opencapsule/defaults
+	for c in network dhcp firewall opencapsule; do cp /etc/config/$c /etc/opencapsule/defaults/$c; done
+fi
+mkdir -p /etc/oc && touch /etc/oc/configured
+exit 0

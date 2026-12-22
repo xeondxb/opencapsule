@@ -1,0 +1,36 @@
+#!/bin/sh
+# OpenCapsule dashboard data (Phase 3 item 4). Run by cron every 5 minutes.
+# One line per run in /tmp/oc-stats.txt (RAM), the last 7 days (2016 lines):
+#   epoch board_max_C disk_C fan_rpm load1x100 mem_avail_kB disk_used_kB disk_total_kB rx_bytes tx_bytes
+# Saved to the disk's system area (/mnt/ocsys/data/stats.txt) only when something else used the disk within
+# the last minute (same rule as oc-logsave: never wakes the disk, never keeps it awake), or with "force"
+# (shutdown). After a restart the
+# saved copy is read back once, so the graphs keep their history.
+T=/tmp/oc-stats.txt; D=/mnt/ocsys/data/stats.txt; MAX=2016
+
+awake() {
+	grep -q '"state":"active","idle_min":0,' /tmp/oc-diskidle.json 2>/dev/null
+}
+
+[ -s $T ] || { [ -s $D ] && tail -n $MAX $D > $T; }
+
+if [ "$1" != "save" ] && [ "$1" != "force" ]; then
+	h=$(cat /tmp/a1470-health.json 2>/dev/null)
+	board=$(echo "$h" | sed -n 's/.*"board":\[\([0-9,.-]*\)\].*/\1/p' | tr ',' '\n' | sort -n | tail -n 1)
+	disk=$(echo "$h" | sed -n 's/.*"disk":\([0-9.-]*\).*/\1/p')
+	fan=$(echo "$h" | sed -n 's/.*"fan_rpm":\([0-9]*\).*/\1/p')
+	load=$(awk '{printf "%d", $1 * 100}' /proc/loadavg)
+	mem=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+	# statfs only: answered from memory, does not wake a sleeping disk
+	set -- $(df -k /mnt/tcdata 2>/dev/null | awk 'NR == 2 && $6 == "/mnt/tcdata" {print $3, $2}')
+	used=${1:--}; total=${2:--}
+	set -- $(awk '$1 == "br-lan:" {print $2, $10}' /proc/net/dev)
+	echo "$(date +%s) ${board:--} ${disk:--} ${fan:--} ${load:--} ${mem:--} $used $total ${1:--} ${2:--}" >> $T
+	n=$(wc -l < $T)
+	[ "$n" -gt $((MAX + 100)) ] && { tail -n $MAX $T > $T.new && mv $T.new $T; }
+fi
+
+if { [ "$1" = "force" ] || awake; } && grep -q ' /mnt/ocsys ' /proc/mounts; then
+	mkdir -p /mnt/ocsys/data && cp $T $D.new && mv $D.new $D
+fi
+exit 0

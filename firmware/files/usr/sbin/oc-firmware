@@ -1,0 +1,56 @@
+#!/bin/sh
+# OpenCapsule firmware versions and the way back (Phase 3 item 5, build 12b).
+#   oc-firmware save        at start-up (oc-diskguard, after the system area is mounted): when the running
+#                           version is new, the saved current.tar becomes previous.tar and the running
+#                           flash (kernel bank + system) is saved as current.tar in /mnt/ocsys/firmware
+#   oc-firmware status      JSON: running build, saved current/previous, unsigned allowed
+#   oc-firmware goback      installs previous.tar with settings kept (the box restarts)
+#   oc-firmware unsigned on|off   allow one image not signed by OpenCapsule (until the next restart)
+# The saved images are this box's own flash contents, so they are allowed without a signature.
+F=/mnt/ocsys/firmware; ALLOW=/tmp/oc-allow-unsigned
+build() { echo "$(cat /etc/opencapsule_build 2>/dev/null) $(. /etc/openwrt_release; echo "$DISTRIB_REVISION")"; }
+mtdn() { grep "\"$1\"" /proc/mtd | cut -d: -f1 | sed 's/mtd//'; }
+js() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+save() {
+	grep -q ' /mnt/ocsys ext4 rw' /proc/mounts || return 0
+	# only when running from the flash (a RAM test boot would save the flash's other version under its name)
+	grep -q '^[^ ]* /rom squashfs' /proc/mounts || return 0
+	mkdir -p $F
+	[ "$(cat $F/current.build 2>/dev/null)" = "$(build)" ] && [ -s $F/current.tar ] && return 0
+	[ -s $F/current.tar ] && { mv -f $F/current.tar $F/previous.tar; mv -f $F/current.build $F/previous.build; }
+	local k=$(mtdn kernel) t=$(mtdn airboot-trailer) s=$(mtdn system) w=/tmp/oc-fw/sysupgrade-apple_a1470 n
+	[ -n "$k" ] && [ -n "$t" ] && [ -n "$s" ] || return 0
+	rm -rf /tmp/oc-fw; mkdir -p $w
+	echo "BOARD=apple_a1470" > $w/CONTROL
+	cat /dev/mtd${k}ro /dev/mtd${t}ro > $w/kernel
+	# squashfs length: bytes_used (superblock offset 40, 8 bytes little-endian), rounded up to 4 KiB
+	n=$(dd if=/dev/mtd${s}ro bs=1 skip=40 count=4 2>/dev/null | hexdump -e '1/4 "%u"')
+	n=$(( (n + 4095) / 4096 * 4096 ))
+	dd if=/dev/mtd${s}ro of=$w/root bs=4096 count=$((n / 4096)) 2>/dev/null
+	( cd /tmp/oc-fw && tar cf $F/current.tar.new sysupgrade-apple_a1470 ) && mv -f $F/current.tar.new $F/current.tar
+	build > $F/current.build
+	rm -rf /tmp/oc-fw
+	/usr/sbin/oc-event "Firmware $(build) saved for the way back"
+}
+
+case "$1" in
+save) save ;;
+status)
+	printf '{"running":"%s","current":"%s","previous":"%s","previous_time":%d,"unsigned_allowed":%s,"disk":%s}\n' \
+		"$(js "$(build)")" "$(js "$(cat $F/current.build 2>/dev/null)")" "$(js "$(cat $F/previous.build 2>/dev/null)")" \
+		"$(date -r $F/previous.tar +%s 2>/dev/null || echo 0)" "$([ -f $ALLOW ] && echo true || echo false)" \
+		"$(grep -q ' /mnt/ocsys ' /proc/mounts && echo true || echo false)" ;;
+goback)
+	[ -s $F/previous.tar ] || { echo "oc-firmware: no previous version saved" >&2; exit 1; }
+	cp $F/previous.tar /tmp/oc-previous.tar || exit 1
+	touch $ALLOW
+	/sbin/sysupgrade -T /tmp/oc-previous.tar >/tmp/oc-goback.log 2>&1 || { rm -f $ALLOW; echo "oc-firmware: the saved version failed the image check" >&2; exit 1; }
+	/usr/sbin/oc-event "Going back to the previous firmware: $(cat $F/previous.build)"
+	( sleep 2; /sbin/sysupgrade /tmp/oc-previous.tar >>/tmp/oc-goback.log 2>&1 ) </dev/null >/dev/null 2>&1 &
+	echo started ;;
+unsigned)
+	case "$2" in on) touch $ALLOW; /usr/sbin/oc-event "Unsigned firmware allowed until the next restart" ;; off) rm -f $ALLOW ;; esac ;;
+*) echo "usage: oc-firmware save|status|goback|unsigned on|off" >&2; exit 1 ;;
+esac
+exit 0

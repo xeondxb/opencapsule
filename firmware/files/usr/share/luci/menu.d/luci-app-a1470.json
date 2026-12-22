@@ -1,0 +1,8 @@
+{
+	"admin/backups": {
+		"title": "Backups",
+		"order": 5,
+		"action": { "type": "view", "path": "a1470/backups" },
+		"depends": { "acl": [ "luci-app-a1470" ] }
+	}
+}

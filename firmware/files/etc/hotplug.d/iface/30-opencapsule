@@ -1,0 +1,7 @@
+#!/bin/sh
+# OpenCapsule: in fixed-address and standalone modes the DHCP fallback must not linger.
+[ "$INTERFACE" = lan ] && [ "$ACTION" = ifup ] || exit 0
+[ "$(uci -q get network.lan.proto)" = static ] || exit 0
+FB=$(uci -q get opencapsule.net.fallback); FB=${FB:-192.168.254.1/24}
+for a in $(uci -q get network.lan.ipaddr); do [ "${a%/*}" = "${FB%/*}" ] && exit 0; done
+/usr/sbin/oc-fallback del

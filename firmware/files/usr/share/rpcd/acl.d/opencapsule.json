@@ -1,0 +1,16 @@
+{
+	"opencapsule": {
+		"description": "OpenCapsule pages: overview, network, hardware, time, certificate, power",
+		"read": {
+			"ubus": { "oc": [ "overview", "stats", "ports", "hardware", "time_status", "cert_info", "net_pending" ],
+			          "a1470": [ "status" ] },
+			"uci": [ "opencapsule", "network", "dhcp" ]
+		},
+		"write": {
+			"ubus": { "oc": [ "set_time", "sync_now", "cert_install", "cert_reset", "power", "restore", "net_apply", "ports_apply", "net_confirm", "hw_set", "time_set", "timezone_set" ] },
+			"uci": [ "opencapsule" ],
+			"cgi-io": [ "upload" ],
+			"file": { "/tmp/oc-upload.crt": [ "write" ], "/tmp/oc-upload.key": [ "write" ] }
+		}
+	}
+}

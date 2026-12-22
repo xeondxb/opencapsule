@@ -1,0 +1,10 @@
+#!/bin/sh /etc/rc.common
+# OpenCapsule: the box's own name in /etc/hosts. Samba looks up its own name several times
+# per connection; without an answer each lookup waits for DNS (25 s per connection on the bench).
+START=12
+boot() { start; }
+start() {
+	local h; h=$(uci -q get system.@system[0].hostname); [ -n "$h" ] || return 0
+	sed -i '/# opencapsule-hostname$/d' /etc/hosts
+	echo "127.0.1.1 $h $h.lan # opencapsule-hostname" >> /etc/hosts
+}

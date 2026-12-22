@@ -1,0 +1,9 @@
+#!/bin/sh
+# OpenCapsule: while the memory self-check has failed, every SATA disk or
+# partition that appears is set read-only at block level before anything can mount it.
+[ -f /tmp/a1470-memcheck-failed ] || exit 0
+[ "$ACTION" = add ] || exit 0
+case "$DEVNAME" in
+	sd*) hdparm -r1 "/dev/$DEVNAME" >/dev/null 2>&1
+	     logger -p daemon.crit -t a1470-memcheck "self-check failed: /dev/$DEVNAME locked read-only" ;;
+esac

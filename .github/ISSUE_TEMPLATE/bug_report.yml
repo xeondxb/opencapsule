@@ -1,0 +1,58 @@
+name: Bug report
+description: Something does not work as the guides describe
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Questions ("how do I...") belong in Discussions.
+        **Before you post:** remove serial numbers, MAC addresses, passwords, keys and home network details from everything below.
+  - type: input
+    id: board
+    attributes:
+      label: Board number
+      description: Printed on the board, for example 820-3403-C
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: OpenWrt version and OpenCapsule build
+      description: "On the box: cat /etc/openwrt_release and cat /etc/opencapsule_build"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Build, Flashing, Web admin, Mac backups, Windows app, Disk, Network, Other]
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: Step by step, so someone else can repeat it
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "logread on the box, or the app log. Remove serials and MAC addresses first."
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I read docs/TROUBLESHOOTING.md and searched existing issues
+          required: true
+        - label: I removed serial numbers, MAC addresses, passwords and keys
+          required: true

@@ -1,0 +1,8 @@
+#!/bin/sh
+# After NTP has a good time (stratum below 16), keep the RTC correct (Apple year base).
+[ "$ACTION" = "stratum" ] || exit 0
+[ -n "$stratum" ] && [ "$stratum" -lt 16 ] || exit 0
+stamp=/tmp/.a1470-rtc-ntp
+# at most once an hour
+[ -f $stamp ] && [ $(( $(date +%s) - $(date -r $stamp +%s) )) -lt 3600 ] && exit 0
+/usr/sbin/a1470-rtc save && touch $stamp

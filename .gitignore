@@ -1,0 +1,18 @@
+# Never publish: builds, firmware dumps, logs, keys, local settings
+bin/
+obj/
+out/
+builds/
+backups/
+analysis/
+*.log
+*.pem
+*.key
+*.bin
+*.trx
+*.img
+.env
+*.user
+.vs/
+firmware/files/etc/opencapsule/keys/*
+!firmware/files/etc/opencapsule/keys/README

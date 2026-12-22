@@ -1,0 +1,24 @@
+# OpenCapsule settings (OpenCapsule). Defaults; the web admin changes them.
+config network 'net'
+	option fallback '192.168.254.1/24'
+
+config hardware 'hw'
+	# auto: temperature curve (Apple's rule, never below duty 57).
+	# fixed: at least fan_level (57-255); the temperature curve still wins when it asks for more.
+	option fan_mode 'auto'
+	option fan_level '120'
+	# normal: green when fine; off: dark when fine. Faults and shutdown states always show.
+	option light 'normal'
+
+config time 'time'
+	option router '1'
+	option browser '1'
+	option internet '0'
+	list internet_server '0.openwrt.pool.ntp.org'
+	list internet_server '1.openwrt.pool.ntp.org'
+	list internet_server '2.openwrt.pool.ntp.org'
+
+config smb 'smb'
+	# SMB signing for backups: off (default, fastest), auto (signed when the Mac asks for it),
+	# on (always signed; about 30-40 % slower on this CPU). Changed in the web admin (Advanced).
+	option signing 'off'

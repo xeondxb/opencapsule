@@ -1,0 +1,14 @@
+{
+	"luci-app-a1470": {
+		"description": "OpenCapsule backups page",
+		"read": {
+			"ubus": { "a1470": [ "status", "user_usage" ] }
+		},
+		"write": {
+			"ubus": {
+				"a1470": [ "scan", "user_add", "user_passwd", "user_del", "set_user_limit", "set_limit", "set_signing", "ssh_policy", "ssh_refresh" ],
+				"luci": [ "setPassword" ]
+			}
+		}
+	}
+}

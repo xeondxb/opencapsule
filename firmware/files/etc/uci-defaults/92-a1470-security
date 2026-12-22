@@ -1,0 +1,29 @@
+#!/bin/sh
+# Security defaults for the Time Capsule A1470 (OpenCapsule)
+# Web admin: HTTPS only (HTTP only redirects to HTTPS); the firewall keeps it off the WAN.
+uci -q set uhttpd.main.redirect_https='1'
+uci -q set uhttpd.main.rfc1918_filter='1'
+# SSH: LAN only; password login and on/off decided by /usr/sbin/a1470-sshguard at boot
+uci -q set dropbear.@dropbear[0].Interface='lan'
+uci -q set dropbear.@dropbear[0].PasswordAuth='off'
+uci -q set dropbear.@dropbear[0].RootPasswordAuth='off'
+# Nothing reachable from the WAN port: input and forward rejected on the wan zone
+for z in $(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p"); do
+	uci -q set firewall.$z.input='REJECT'
+	uci -q set firewall.$z.forward='REJECT'
+done
+# Time: NTP client on (works whenever the box has internet), no NTP server
+uci -q set system.ntp.enabled='1'
+uci -q set system.ntp.enable_server='0'
+# first install only; on an update with settings kept the user's name and time zone stay, and only the
+# old default names are renamed (OpenCapsule, no Apple product names)
+if [ -f /etc/oc/configured ]; then
+	case "$(uci -q get system.@system[0].hostname)" in TimeCapsule|OpenWrt|'') uci -q set system.@system[0].hostname='OpenCapsule' ;; esac
+	case "$(uci -q get network.lan.hostname)" in TimeCapsule|OpenWrt) uci -q set network.lan.hostname='OpenCapsule' ;; esac
+else
+	uci -q set system.@system[0].hostname='OpenCapsule'
+	uci -q set system.@system[0].zonename='UTC'
+	uci -q set system.@system[0].timezone='UTC'
+fi
+uci commit
+exit 0

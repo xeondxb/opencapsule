@@ -1,0 +1,8 @@
+#!/bin/sh
+# DIAGNOSTIC builds only (A1470_DIAG=1): every SATA disk and partition is set
+# read-only at block level (BLKROSET) the moment it appears, before any mount.
+[ "$ACTION" = add ] || exit 0
+case "$DEVNAME" in
+	sd*) hdparm -r1 "/dev/$DEVNAME" >/dev/null 2>&1
+	     logger -t a1470-diag "set /dev/$DEVNAME read-only: $(cat /sys/class/block/$DEVNAME/ro 2>/dev/null)" ;;
+esac

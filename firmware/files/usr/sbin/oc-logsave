@@ -1,0 +1,34 @@
+#!/bin/sh
+# Copies new lines of the system log (kept in memory by logd) to the disk's system area,
+# /mnt/ocsys/logs/system.log, rotated at 20 MB (5 files, 100 MB at most).
+# Never wakes the disk and never keeps it awake: cron runs it every 10 minutes, and it writes only when
+# something else used the disk within the last minute (oc-diskidle idle_min 0, e.g. a backup running),
+# unless called with "force" (safe shutdown, the log page's "Save now"). Writing whenever the disk was
+# merely awake reset the idle timer every 10 minutes, so the disk never slept (sleep test, 2026-12-20). The memory log holds about a
+# day (logd 1 MB), so lines are only lost when the disk sleeps for longer than that.
+D=/mnt/ocsys/logs; F=$D/system.log; MARK=/tmp/oc-logsave.last; NOW=/tmp/oc-logsave.now
+MAX=20971520
+grep -q ' /mnt/ocsys ext4 rw' /proc/mounts || exit 0
+if [ "$1" != force ]; then
+	dev=$(awk '$2 == "/mnt/ocsys" {print $1}' /proc/mounts); dev=${dev%%[0-9]*}
+	hdparm -C "$dev" 2>/dev/null | grep -q 'active/idle' || exit 0
+	grep -q '"state":"active","idle_min":0,' /tmp/oc-diskidle.json 2>/dev/null || exit 0
+fi
+mkdir -p $D
+logread > $NOW 2>/dev/null || exit 0
+last=$(cat $MARK 2>/dev/null)
+n=0
+[ -n "$last" ] && n=$(grep -nFx -- "$last" $NOW | tail -n 1 | cut -d: -f1)
+if [ -n "$n" ] && [ "$n" -gt 0 ] 2>/dev/null; then
+	tail -n +$((n + 1)) $NOW >> $F
+else
+	echo "--- $(date '+%Y-%m-%d %H:%M:%S') log from memory (after a restart, or lines lost while the disk slept) ---" >> $F
+	cat $NOW >> $F
+fi
+tail -n 1 $NOW > $MARK
+rm -f $NOW
+if [ "$(wc -c < $F)" -gt $MAX ]; then
+	for i in 3 2 1; do [ -f $F.$i ] && mv $F.$i $F.$((i + 1)); done
+	mv $F $F.1
+fi
+exit 0

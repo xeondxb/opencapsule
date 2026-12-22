@@ -1,0 +1,65 @@
+#!/bin/sh
+# OpenCapsule: e-mail new scans (Phase 3 item 7, off by default). One recipient; the scan as attachment.
+#   oc-mail queue FILE      called by oc-scans for each new scan (only when switched on, at most 25 MB)
+#   oc-mail run             cron every 5 minutes: sends the queue, retries for 24 hours
+#   oc-mail test            sends a short test message now
+#   oc-mail password        SMTP password from stdin (stored 0600 in /etc/oc/secrets, never shown again)
+#   oc-mail status | wipe
+# Settings (uci opencapsule.mail): enabled, to, from, server, port (587 STARTTLS | 465 TLS), user.
+# TLS always on with certificate checks (ca-bundle). Log of sent/failed: /etc/oc/mail.log (last 100).
+SEC=/etc/oc/secrets/mail_pw; Q=/tmp/oc-mailq; LOG=/etc/oc/mail.log; MAX=26214400
+g() { uci -q get opencapsule.mail.$1; }
+js() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+note() { echo "$(date '+%Y-%m-%d %H:%M') $*" >> $LOG; tail -n 100 $LOG > $LOG.n && mv $LOG.n $LOG; }
+conf() {
+	local tls=on; [ "$(g port)" = 465 ] && tls=on
+	cat <<C
+defaults
+tls on
+tls_trust_file /etc/ssl/certs/ca-certificates.crt
+$( [ "$(g port)" = 465 ] && echo "tls_starttls off" || echo "tls_starttls on" )
+account oc
+host $(g server)
+port $(g port)
+from $(g from)
+auth on
+user $(g user)
+passwordeval cat $SEC
+account default : oc
+C
+}
+why() { grep -v 'could not send mail' /tmp/oc-mail.err 2>/dev/null | head -n 1 | sed 's/^msmtp: //' | cut -c1-160; }
+send() { # file [subject] -> 0 ok
+	local c=/tmp/oc-msmtp.conf; conf > $c; chmod 600 $c
+	ucode /usr/share/oc/mailbuild.uc "$(g from)" "$(g to)" "$1" "$2" | msmtp -C $c -t >/tmp/oc-mail.err 2>&1; local rc=$?
+	rm -f $c; return $rc
+}
+case "$1" in
+queue)
+	[ "$(g enabled)" = 1 ] || exit 0
+	f=$2; [ -f "$f" ] || exit 0
+	if [ "$(wc -c < "$f")" -gt $MAX ]; then note "not sent (over 25 MB): ${f##*/}"; exit 0; fi
+	mkdir -p $Q; echo "$f" > "$Q/$(date +%s)-$$" ;;
+run)
+	[ "$(g enabled)" = 1 ] || exit 0
+	for q in $(ls $Q 2>/dev/null); do
+		f=$(cat "$Q/$q"); age=$(( $(date +%s) - ${q%%-*} ))
+		if [ ! -f "$f" ]; then rm -f "$Q/$q"
+		elif send "$f"; then note "sent ${f##*/} to $(g to)"; rm -f "$Q/$q"
+		elif [ $age -gt 86400 ]; then note "FAILED for 24 h, given up: ${f##*/} ($(why))"; /usr/sbin/oc-event "Scan e-mail failed: ${f##*/}"; rm -f "$Q/$q"
+		else note "will retry ${f##*/}: $(why)"; break; fi
+	done ;;
+test)
+	echo "This is a test message from your OpenCapsule box." > /tmp/oc-mail-test.txt
+	if send /tmp/oc-mail-test.txt "Test message from OpenCapsule"; then note "test message sent to $(g to)"; echo "sent"; else echo "oc-mail: $(why)" >&2; exit 1; fi ;;
+password)
+	IFS= read -r PW || true; [ ${#PW} -ge 1 ] && [ ${#PW} -le 256 ] || { echo "oc-mail: empty password" >&2; exit 1; }
+	mkdir -p /etc/oc/secrets && chmod 700 /etc/oc/secrets; umask 077; printf '%s\n' "$PW" > $SEC; chmod 600 $SEC ;;
+status)
+	printf '{"enabled":%s,"to":"%s","from":"%s","server":"%s","port":"%s","user":"%s","password":%s,"queue":%d,"log":"%s"}\n' \
+		"$([ "$(g enabled)" = 1 ] && echo true || echo false)" "$(js "$(g to)")" "$(js "$(g from)")" "$(js "$(g server)")" "$(js "$(g port)")" \
+		"$(js "$(g user)")" "$([ -s $SEC ] && echo true || echo false)" "$(ls $Q 2>/dev/null | wc -l)" "$(js "$(tail -n 20 $LOG 2>/dev/null | tr '\n' '|')")" ;;
+wipe) rm -f $SEC; rm -rf $Q; uci -q set opencapsule.mail.enabled=0; uci -q commit opencapsule ;;
+*) echo "usage: oc-mail queue FILE|run|test|password|status|wipe" >&2; exit 1 ;;
+esac
+exit 0

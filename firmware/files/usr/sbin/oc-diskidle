@@ -1,0 +1,46 @@
+#!/bin/sh
+# Disk sleep for the backup disk (OpenCapsule Phase 2; replaces hd-idle).
+#  - standby after opencapsule.disk.sleep_min minutes without reads or writes (default 30);
+#  - at most opencapsule.disk.sleeps_max sleeps a day (default 12): each spin-up wears the motor,
+#    so after that the disk stays awake until midnight;
+#  - wakes by itself on the next access (a Mac backing up); nothing on the box reads the disk
+#    while it sleeps (a1470-tmscan, a1470-fand and oc-logsave check the power state first,
+#    and "hdparm -C" / standby commands do not count as disk use);
+#  - state for the pages: /tmp/oc-diskidle.json
+STATE=/tmp/oc-diskidle.json
+log() { logger -t oc-diskidle "$*"; }
+cfg() { local v; v=$(uci -q get opencapsule.disk.$1); case "$v" in ''|*[!0-9]*) echo $2 ;; *) echo $v ;; esac; }
+disk() { local d; for d in /sys/block/sd?; do case "$(readlink -f $d)" in */ata*) echo ${d##*/}; return ;; esac; done; }
+io() { awk '{print $1 + $5}' /sys/block/$1/stat 2>/dev/null; }   # reads + writes completed
+
+day=$(date +%Y%m%d); sleeps=0; wakes=0; idle=0; state=active; last=""; t_sleep=0; t_wake=0
+while :; do
+	d=$(disk)
+	after=$(cfg sleep_min 30); maxd=$(cfg sleeps_max 12)
+	[ "$after" -lt 10 ] && after=10   # same floor as the Hardware page
+	[ $(date +%Y%m%d) != "$day" ] && { day=$(date +%Y%m%d); sleeps=0; wakes=0; }
+	if [ -z "$d" ]; then state=none
+	else
+		now=$(io $d)
+		if [ "$now" != "$last" ]; then
+			[ -n "$last" ] && [ $state = standby ] && { wakes=$((wakes + 1)); t_wake=$(date +%s); log "$d woke up (disk access)"; }
+			last=$now; idle=0; state=active
+		else
+			idle=$((idle + 1))
+		fi
+		# sleeping by hand or by the safe shutdown also counts as asleep
+		[ $state = active ] && [ $idle -ge 2 ] && ! hdparm -C /dev/$d 2>/dev/null | grep -q 'active/idle' && state=standby
+		if [ $state = active ] && [ $idle -ge $after ] && [ ! -e /tmp/oc-disk-job.pid ] && [ ! -e /tmp/oc-shutdown ]; then
+			if [ $sleeps -lt $maxd ]; then
+				sync; hdparm -y /dev/$d >/dev/null 2>&1 && {
+					state=standby; sleeps=$((sleeps + 1)); t_sleep=$(date +%s); last=$(io $d)
+					log "$d asleep after $after min without use ($sleeps of $maxd today)"; }
+			elif [ $idle -eq $after ]; then
+				log "$d stays awake: $maxd sleeps today already"
+			fi
+		fi
+	fi
+	printf '{"disk":"%s","state":"%s","idle_min":%d,"sleep_after":%d,"sleeps_today":%d,"wakes_today":%d,"max_per_day":%d,"last_sleep":%d,"last_wake":%d,"time":%d}\n' \
+		"$d" "$state" "$idle" "$after" "$sleeps" "$wakes" "$maxd" "$t_sleep" "$t_wake" "$(date +%s)" > $STATE.tmp && mv $STATE.tmp $STATE
+	sleep 60
+done

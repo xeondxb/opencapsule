@@ -1,0 +1,8 @@
+{
+	"unauthenticated": {
+		"description": "OpenCapsule first setup: setup state, certificate fingerprint, and setting the first admin password (refused once one exists)",
+		"read": {
+			"ubus": { "oc-setup": [ "status", "set_admin_password" ] }
+		}
+	}
+}

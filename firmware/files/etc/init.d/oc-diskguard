@@ -1,0 +1,6 @@
+#!/bin/sh /etc/rc.common
+# Mounts the backup disk (OpenCapsule): read-write after a clean stop; after an
+# unexpected stop read-only with the backup share off until "e2fsck -n" is clean.
+# START=11: after a1470-memcheck (S09); the fstab entry for the disk is disabled (93-a1470-storage).
+START=11
+boot() { /usr/sbin/oc-diskguard boot; }

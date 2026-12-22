@@ -1,0 +1,8 @@
+{
+	"oc-luci-features": {
+		"description": "LuCI feature probing for signed-in sessions only (stock LuCI grants it to unauthenticated callers; OpenCapsule removes that grant: first-setup gate)",
+		"read": {
+			"ubus": { "luci": [ "getFeatures" ] }
+		}
+	}
+}

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Reset button. Backups are never erased or unlocked.
+#   under 2 s : nothing happens (shown on the web admin's Hardware page as a button test)
+#   2 to 9 s  : network settings back to the safe default (light: amber)
+#   10 s+     : back to first setup: admin password, SSH keys and backup users' passwords
+#               cleared; network back to default (light: fast amber)
+# Replaces OpenWrt's reset handler, which would erase all settings after 5 s.
+[ "$ACTION" = pressed ] || [ "$ACTION" = released ] || exit 0
+[ -f /tmp/.a1470-boot-done ] || exit 0
+case "$ACTION" in
+pressed)
+	date +%s > /tmp/oc-button-pressed
+	( sleep 2; [ -f /tmp/oc-button-pressed ] && /usr/sbin/oc-led stage-net
+	  sleep 8; [ -f /tmp/oc-button-pressed ] && /usr/sbin/oc-led stage-setup ) >/dev/null 2>&1 &
+	echo $! > /tmp/oc-button-timer
+	;;
+released)
+	kill "$(cat /tmp/oc-button-timer 2>/dev/null)" 2>/dev/null
+	rm -f /tmp/oc-button-pressed /tmp/oc-button-timer
+	held=${SEEN:-0}
+	if [ "$held" -ge 10 ]; then act=setup; elif [ "$held" -ge 2 ]; then act=network; else act=none; fi
+	printf '{"time":%s,"held":%s,"action":"%s"}\n' "$(date +%s)" "$held" "$act" > /tmp/oc-button.json
+	logger -t opencapsule "reset button held ${held} s: $act"
+	[ "$act" = none ] || /usr/sbin/oc-reset "$act"
+	/usr/sbin/oc-led release
+	;;
+esac
+exit 0

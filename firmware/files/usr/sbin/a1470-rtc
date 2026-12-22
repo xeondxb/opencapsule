@@ -1,0 +1,79 @@
+#!/usr/bin/ucode
+// DS1307 RTC on the Apple AirPort Time Capsule A1470 (OpenCapsule).
+// Apple's NetBSD stores the year as years since 1970 (2026 -> 0x56), not since 2000,
+// proven 2026-12-18 (docs/sessions/2026-12-18.md item 8). Linux's rtc-ds1307 would read
+// 2056 and write 0x26, which Apple 7.9.1 would then read as 1996. So this tool talks to
+// the chip directly over I2C and keeps Apple's convention; nothing uses hwclock.
+// Usage: a1470-rtc show | load | save
+import { popen } from 'fs';
+
+const BUS = 0, ADDR = '0x68', BASE = 1970;
+const MIN_YEAR = 2025, MAX_YEAR = 2069;
+
+function sh(cmd) {
+	let p = popen(cmd);
+	if (!p) return null;
+	let out = p.read('all');
+	let rc = p.close();
+	return (rc == 0) ? trim(out) : null;
+}
+function bcd(v) { return (v >> 4) * 10 + (v & 15); }
+function tobcd(n) { return (int(n / 10) << 4) | (n % 10); }
+function log(msg) { system(sprintf("logger -t a1470-rtc '%s'", msg)); }
+
+function read_regs() {
+	// one block read of registers 0..6
+	let out = sh(sprintf('i2ctransfer -f -y %d w1@%s 0x00 r7@%s 2>/dev/null', BUS, ADDR, ADDR));
+	if (!out) return null;
+	let r = map(split(out, ' '), (x) => int(hex(x)));
+	return (length(r) == 7) ? r : null;
+}
+
+function read_rtc() {
+	let r = read_regs();
+	if (!r) return { error: 'no answer from RTC' };
+	if (r[0] & 0x80) return { error: 'RTC clock halted (CH bit set)' };
+	if (r[2] & 0x40) return { error: 'RTC in 12-hour mode (unexpected)' };
+	let t = {
+		sec: bcd(r[0] & 0x7f), min: bcd(r[1] & 0x7f), hour: bcd(r[2] & 0x3f),
+		mday: bcd(r[4] & 0x3f), mon: bcd(r[5] & 0x1f), year: BASE + bcd(r[6])
+	};
+	if (t.year < MIN_YEAR || t.year > MAX_YEAR || t.mon < 1 || t.mon > 12 || t.mday < 1 || t.mday > 31 ||
+	    t.hour > 23 || t.min > 59 || t.sec > 59)
+		return { error: sprintf('RTC value not plausible: %J', t) };
+	t.epoch = timegm(t);
+	return t;
+}
+
+function write_rtc(epoch) {
+	let t = gmtime(epoch);
+	if (t.year < MIN_YEAR || t.year > MAX_YEAR) return 'system time not plausible, RTC not written';
+	let wday = (t.wday == 0) ? 7 : t.wday;	// 1 = Monday .. 7 = Sunday; CH bit 0 = running
+	let cmd = sprintf('i2ctransfer -f -y %d w8@%s 0x00 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x',
+		BUS, ADDR, tobcd(t.sec), tobcd(t.min), tobcd(t.hour), wday, tobcd(t.mday), tobcd(t.mon),
+		tobcd(t.year - BASE));
+	return (system(cmd + ' 2>/dev/null') == 0) ? null : 'I2C write failed';
+}
+
+let cmd = ARGV[0] ?? 'show';
+if (cmd == 'show') {
+	let t = read_rtc();
+	if (t.error) { print(t.error, '\n'); exit(1); }
+	print(sprintf('%04d-%02d-%02d %02d:%02d:%02d UTC (epoch %d)\n', t.year, t.mon, t.mday, t.hour, t.min, t.sec, t.epoch));
+}
+else if (cmd == 'load') {
+	let t = read_rtc();
+	if (t.error) { log('load: ' + t.error); exit(1); }
+	if (system(sprintf('date -u -s "%04d-%02d-%02d %02d:%02d:%02d" >/dev/null', t.year, t.mon, t.mday, t.hour, t.min, t.sec)) != 0) {
+		log('load: date -s failed'); exit(1);
+	}
+	log(sprintf('system time set from RTC: %04d-%02d-%02d %02d:%02d:%02d UTC', t.year, t.mon, t.mday, t.hour, t.min, t.sec));
+}
+else if (cmd == 'save') {
+	let err = write_rtc(time());
+	if (err) { log('save: ' + err); exit(1); }
+	log('RTC set from system time');
+}
+else {
+	print('usage: a1470-rtc show|load|save\n'); exit(2);
+}

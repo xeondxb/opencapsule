@@ -1,0 +1,5 @@
+#!/bin/sh
+# DIAGNOSTIC builds only (A1470_DIAG=1): never mount the data disk automatically.
+uci -q set fstab.tcdata.enabled='0'
+uci -q commit fstab
+exit 0

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Phase 2 (build 11a): disk settings, disk sleep (replaces hd-idle), log sizes.
+uci -q get opencapsule.disk >/dev/null || uci set opencapsule.disk=disk
+uci -q get opencapsule.disk.swap >/dev/null || uci set opencapsule.disk.swap='1'
+uci -q get opencapsule.disk.sleep_min >/dev/null || uci set opencapsule.disk.sleep_min='30'
+uci -q get opencapsule.disk.sleeps_max >/dev/null || uci set opencapsule.disk.sleeps_max='12'
+uci commit opencapsule
+# memory log: about a day of lines (copied to the disk's system area by oc-logsave)
+uci -q set system.@system[0].log_size='1024'
+# cron logs every job start as "cron.err … USER root" (every minute): only real cron errors
+uci -q set system.@system[0].cronloglevel='9'
+uci commit system
+/etc/init.d/oc-diskidle enable
+# the 15-minute backup scan, the 10-minute log copy (both skip a sleeping disk)
+grep -q oc-logsave /etc/crontabs/root 2>/dev/null || echo '*/10 * * * * /usr/sbin/oc-logsave' >> /etc/crontabs/root
+exit 0

@@ -1,0 +1,10 @@
+#!/bin/sh
+# OpenCapsule: keep the Bonjour name. When the address goes away and comes back within a
+# second (lease lost and regained), avahi can meet its own old announcement, decide the name
+# is taken and switch to "<name>-2". Then https://opencapsule.local stops working. After a new
+# lease, restart avahi once if its current name is not the configured one.
+want=$(uci -q get system.@system[0].hostname); [ -n "$want" ] || exit 0
+now=$(logread -e avahi-daemon | sed -n 's/.*Host name is \([^ ]*\)\.local\..*/\1/p' | tail -n 1)
+[ -n "$now" ] && [ "$now" != "$want" ] || exit 0
+logger -t opencapsule "Bonjour name was $now.local, restarting avahi to get $want.local back"
+/etc/init.d/avahi-daemon restart

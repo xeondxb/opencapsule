@@ -1,0 +1,12 @@
+{
+	"unauthenticated": {
+		"description": "Access controls for unauthenticated requests (OpenCapsule: no password login over /ubus; the web sign-in runs on the box and also checks the two-factor code)",
+		"read": {
+			"ubus": {
+				"session": [
+					"access"
+				]
+			}
+		}
+	}
+}

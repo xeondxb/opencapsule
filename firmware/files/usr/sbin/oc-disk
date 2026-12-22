@@ -1,0 +1,167 @@
+#!/bin/sh
+# oc-disk: prepare the internal backup disk and format USB drives (OpenCapsule, Phase 2).
+# Every erase needs: the disk's id from "oc-disk id" (the same disk as on the page), the drive
+# name typed by the user, nothing on the disk in use, and the right kind of disk
+# (internal SATA for "prepare", USB for "usbformat"). The web admin calls this through the
+# "oc-disk" rpcd object; jobs run in the background and report to /tmp/oc-disk-job.json.
+#
+#   oc-disk id DEV                         short id of the disk (model, size, serial)
+#   oc-disk name DEV                       drive name the user has to type
+#   oc-disk prepare DEV ID NAME SWAP SYSGB  internal disk: system area, swap, backup area
+#   oc-disk usbformat DEV ID NAME FS LABEL  USB drive: one partition, fat32 | exfat | ext4
+#   oc-disk job                            progress of the last job
+# Layout of a prepared disk (GPT): 1 "ocsys" ext4 (system area: logs, graphs), 2 "ocswap" swap
+# (optional, 2 GiB), 3 "tcdata" ext4 (backups, the rest of the disk). Labels are what the box
+# looks for; docs/disk_plan.md.
+JOB=/tmp/oc-disk-job.json; PID=/tmp/oc-disk-job.pid; LOG=/tmp/oc-disk-job.log
+SWAP_MIB=2048
+
+die() { echo "error: $*" >&2; exit 1; }
+esc() { printf '%s' "$1" | tr -d '"\\' | tr '\n\t' '  '; }
+
+disk_ok() { case "$1" in sd[a-z]) [ -b "/dev/$1" ] && [ -d "/sys/block/$1" ] ;; *) return 1 ;; esac; }
+transport() { case "$(readlink -f /sys/block/$1)" in */usb*) echo usb ;; */ata*) echo ata ;; *) echo other ;; esac; }
+model() { local m; m=$(cat /sys/block/$1/device/model 2>/dev/null | sed 's/[[:space:]]*$//; s/^[[:space:]]*//');
+	[ -n "$m" ] && echo "$m" || { [ "$(transport $1)" = usb ] && echo "USB drive" || echo "Disk"; }; }
+disk_id() {
+	printf '%s|%s|%s|%s' "$1" "$(cat /sys/block/$1/size)" "$(model $1)" "$(cat /sys/block/$1/device/wwid 2>/dev/null)" |
+		md5sum | cut -c1-16
+}
+norm() { echo "$1" | tr 'A-Z' 'a-z' | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//'; }
+in_use() { grep -q "^/dev/$1" /proc/mounts /proc/swaps 2>/dev/null; }
+running() { [ -f $PID ] && kill -0 "$(cat $PID)" 2>/dev/null; }
+
+job() { # state step steps text [message]
+	printf '{"job":"%s","dev":"%s","state":"%s","step":%s,"steps":%s,"text":"%s","message":"%s","started":%s,"time":%s}\n' \
+		"$JOBNAME" "$DEV" "$1" "$2" "$3" "$(esc "$4")" "$(esc "$5")" "$STARTED" "$(date +%s)" > $JOB.tmp && mv $JOB.tmp $JOB
+}
+fail() { job failed "$STEP" "$STEPS" "$TEXT" "$*"; logger -t oc-disk "$JOBNAME $DEV failed: $*"
+	/usr/sbin/oc-event "Disk job $JOBNAME on $DEV failed: $*" 2>/dev/null; rm -f $PID; exit 1; }
+step() { STEP=$1; TEXT=$2; job running "$STEP" "$STEPS" "$TEXT"; logger -t oc-disk "$JOBNAME $DEV: $TEXT"; }
+
+check_common() { # dev id name
+	disk_ok "$1" || die "not a disk: $1"
+	[ "$(disk_id $1)" = "$2" ] || die "the disk changed since the page was loaded; reload the page"
+	[ "$(norm "$3")" = "$(norm "$(model $1)")" ] || die "the drive name does not match; type: $(model $1)"
+	running && die "another disk job is running"
+	return 0
+}
+wait_parts() { # dev count
+	local i=0
+	while [ $i -lt 20 ]; do
+		local n=0 p; for p in $(seq 1 $2); do [ -b /dev/$1$p ] && n=$((n + 1)); done
+		[ $n -eq $2 ] && return 0; sleep 1; i=$((i + 1))
+	done
+	return 1
+}
+# the background job removes $PID when it ends; the caller writes it ($! below)
+
+do_prepare() { # dev swap sysgb
+	local d=$1 n=3 p u
+	STEPS=9
+	step 1 "Stopping file sharing"
+	/etc/init.d/samba4 stop >/dev/null 2>&1
+	sync
+	step 2 "Releasing the disk"
+	for p in $(awk -v d="/dev/$d" 'index($1, d) == 1 {print $1}' /proc/swaps); do swapoff "$p" || fail "swap on $p could not be switched off"; done
+	for p in $(awk -v d="/dev/$d" 'index($1, d) == 1 {print $2}' /proc/mounts); do umount "$p" || fail "$p is busy and could not be unmounted"; done
+	in_use $d && fail "the disk is still in use"
+	rm -f /tmp/oc-diskcheck.json
+	step 3 "Writing a new partition table"
+	if [ "$2" = 1 ]; then
+		/usr/sbin/oc-gpt write /dev/$d gpt "$(($3 * 1024)):linux:ocsys" "$SWAP_MIB:swap:ocswap" 0:linux:tcdata >> $LOG 2>&1 || fail "partition table: $(tail -n 1 $LOG)"
+	else
+		/usr/sbin/oc-gpt write /dev/$d gpt "$(($3 * 1024)):linux:ocsys" 0:linux:tcdata >> $LOG 2>&1 || fail "partition table: $(tail -n 1 $LOG)"; n=2
+	fi
+	wait_parts $d $n || fail "the new partitions did not appear"
+	step 4 "Formatting the system area"
+	# no lazy init: otherwise ext4 zeroes the inode tables in the background for hours and the disk cannot sleep
+	mkfs.ext4 -F -q -E lazy_itable_init=0,lazy_journal_init=0 -L ocsys -m 1 /dev/${d}1 >> $LOG 2>&1 || fail "system area: $(tail -n 1 $LOG)"
+	step 5 "Setting up swap"
+	if [ "$2" = 1 ]; then mkswap -L ocswap /dev/${d}2 >> $LOG 2>&1 || fail "swap: $(tail -n 1 $LOG)"; fi
+	uci -q set opencapsule.disk=disk; uci set opencapsule.disk.swap="$2"; uci commit opencapsule
+	step 6 "Formatting the backup area"
+	# one inode per MiB (Time Machine bands are 8 MiB files), 1 % reserved, large extended
+	# attributes for macOS file streams (docs/disk_plan.md)
+	mkfs.ext4 -F -q -E lazy_itable_init=0,lazy_journal_init=0 -L tcdata -m 1 -i 1048576 -O ea_inode /dev/${d}$n >> $LOG 2>&1 || fail "backup area: $(tail -n 1 $LOG)"
+	step 7 "Mounting"
+	OC_NO_EVENT=1 /usr/sbin/oc-diskguard boot >> $LOG 2>&1
+	grep -q ' /mnt/tcdata ' /proc/mounts || fail "the backup area did not mount"
+	step 8 "Creating folders"
+	mkdir -p /mnt/tcdata/TimeMachine && chmod 0755 /mnt/tcdata/TimeMachine
+	mkdir -p /mnt/tcdata/Windows && chmod 0700 /mnt/tcdata/Windows
+	for u in $(/usr/sbin/a1470-tmuser list 2>/dev/null); do
+		mkdir -p "/mnt/tcdata/TimeMachine/$u" && chown "$u:tmusers" "/mnt/tcdata/TimeMachine/$u" && chmod 0700 "/mnt/tcdata/TimeMachine/$u"
+	done
+	grep -q ' /mnt/ocsys ' /proc/mounts && mkdir -p /mnt/ocsys/logs /mnt/ocsys/data
+	step 9 "Starting file sharing"
+	/etc/init.d/samba4 start >/dev/null 2>&1
+	/usr/sbin/a1470-tmscan force >/dev/null 2>&1
+	/usr/sbin/oc-event "Backup disk prepared: $(model $d), $(( $(cat /sys/block/$d/size) / 1953125 )) GB, swap $([ "$2" = 1 ] && echo on || echo off)"
+	job done 9 9 "Ready" "The disk is set up and the backup share is on."
+	rm -f $PID
+}
+
+do_usbformat() { # dev fs label
+	local d=$1 bytes t
+	STEPS=3
+	step 1 "Writing a new partition table"
+	bytes=$(( $(cat /sys/block/$d/size) * 512 ))
+	case "$2" in fat32) t=fat ;; exfat) t=exfat ;; *) t=linux ;; esac
+	if [ $bytes -lt 2199023255552 ]; then
+		/usr/sbin/oc-gpt write /dev/$d mbr "0:$t:$3" >> $LOG 2>&1 || fail "partition table: $(tail -n 1 $LOG)"
+	else
+		/usr/sbin/oc-gpt write /dev/$d gpt "0:$t:$3" >> $LOG 2>&1 || fail "partition table: $(tail -n 1 $LOG)"
+	fi
+	wait_parts $d 1 || fail "the new partition did not appear"
+	step 2 "Formatting ($2)"
+	case "$2" in
+		fat32) mkfs.fat -F 32 -n "$3" /dev/${d}1 >> $LOG 2>&1 ;;
+		exfat) mkfs.exfat -L "$3" /dev/${d}1 >> $LOG 2>&1 ;;
+		ext4) mkfs.ext4 -F -q -E lazy_itable_init=0,lazy_journal_init=0 -L "$3" -m 0 /dev/${d}1 >> $LOG 2>&1 ;;
+	esac || fail "format: $(tail -n 1 $LOG)"
+	step 3 "Checking"
+	sync
+	block info /dev/${d}1 2>/dev/null | grep -q "LABEL=\"$3\"" || fail "the new file system was not found"
+	/usr/sbin/oc-event "USB drive formatted: $(model $d), $2, label $3"
+	job done 3 3 "Ready" "The drive is formatted ($2, \"$3\") and can be unplugged."
+	rm -f $PID
+}
+
+case "$1" in
+	id) disk_ok "$2" || die "not a disk"; disk_id "$2" ;;
+	name) disk_ok "$2" || die "not a disk"; model "$2" ;;
+	transport) disk_ok "$2" || die "not a disk"; transport "$2" ;;
+	job) cat $JOB 2>/dev/null || echo '{"state":"none"}' ;;
+	prepare)
+		DEV=$2; check_common "$2" "$3" "$4"
+		[ "$(transport $2)" = ata ] || die "only the internal disk can be prepared as the backup disk"
+		[ "$5" = 0 ] || [ "$5" = 1 ] || die "swap: 0 or 1"
+		case "$6" in ''|*[!0-9]*) die "system area: whole GB" ;; esac
+		[ "$6" -ge 8 ] && [ "$6" -le 128 ] || die "system area: 8 to 128 GB"
+		[ $(( $(cat /sys/block/$2/size) / 2097152 )) -ge $(( $6 + 64 )) ] || die "the disk is too small"
+		[ -f /tmp/a1470-memcheck-failed ] && die "memory self-check failed: disk changes are locked"
+		JOBNAME=prepare; STARTED=$(date +%s); : > $LOG
+		STEP=0; STEPS=9; TEXT="Starting"; job running 0 9 "Starting"
+		/usr/sbin/oc-event "Preparing the backup disk $(model $2) (erase confirmed in the web admin)"
+		( do_prepare "$2" "$5" "$6" ) </dev/null >/dev/null 2>&1 & echo $! > $PID
+		echo "started" ;;
+	usbformat)
+		DEV=$2; check_common "$2" "$3" "$4"
+		[ "$(transport $2)" = usb ] || die "only USB drives can be formatted here"
+		in_use "$2" && die "the drive is in use (mounted); unmount it first"
+		block info 2>/dev/null | grep "^/dev/$2" | grep -qE 'LABEL="(tcdata|ocsys|ocswap)"' && die "this drive holds an OpenCapsule backup disk layout and is refused"
+		case "$5" in
+			fat32) echo "$6" | grep -qE '^[A-Z0-9_-]{1,11}$' || die "FAT32 name: 1-11 capital letters, digits, - or _"
+			       [ $(( $(cat /sys/block/$2/size) / 2 )) -le 2147483648 ] || die "FAT32 is limited to 2 TB here; use exFAT" ;;
+			exfat) echo "$6" | grep -qE '^[A-Za-z0-9_-]{1,15}$' || die "exFAT name: 1-15 letters, digits, - or _" ;;
+			ext4)  echo "$6" | grep -qE '^[A-Za-z0-9_-]{1,16}$' || die "ext4 name: 1-16 letters, digits, - or _" ;;
+			*) die "file system: fat32, exfat or ext4" ;;
+		esac
+		echo "$6" | grep -qiE '^(tcdata|ocsys|ocswap)$' && die "this name is reserved for the backup disk"
+		JOBNAME=usbformat; STARTED=$(date +%s); : > $LOG
+		STEP=0; STEPS=3; TEXT="Starting"; job running 0 3 "Starting"
+		( do_usbformat "$2" "$5" "$6" ) </dev/null >/dev/null 2>&1 & echo $! > $PID
+		echo "started" ;;
+	*) echo "usage: oc-disk id|name|transport DEV | job | prepare DEV ID NAME SWAP SYSGB | usbformat DEV ID NAME FS LABEL" >&2; exit 1 ;;
+esac

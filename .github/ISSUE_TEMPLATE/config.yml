@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/OWNER/REPO/discussions/categories/q-a
+    about: Ask in Discussions (Q&A). Other users can help, and the answer helps the next person.
+  - name: Security problem
+    url: https://github.com/OWNER/REPO/security/advisories/new
+    about: Report security problems privately, never in a public issue.

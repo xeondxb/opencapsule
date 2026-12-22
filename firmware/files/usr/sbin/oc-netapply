@@ -1,0 +1,33 @@
+#!/bin/sh
+# oc-netapply start|confirm|rollback  (OpenCapsule network changes with automatic roll-back)
+# The backend has already saved the previous network/dhcp settings in /tmp/oc-net-prev and
+# committed the new ones. "start" applies them and waits 90 s for "confirm" from any signed-in
+# web admin page (old address, new address or opencapsule.local); otherwise the old settings
+# come back. The reset button's network stage is the second way back.
+P=/tmp/oc-net-pending; R=/tmp/oc-net-result.json; PREV=/tmp/oc-net-prev; WAIT=90
+reload() { /etc/init.d/network reload; /etc/init.d/dnsmasq restart; /etc/init.d/firewall reload; } >/dev/null 2>&1
+case "$1" in
+start)
+	echo $(( $(date +%s) + WAIT )) > $P
+	printf '{"state":"waiting","time":%s}\n' "$(date +%s)" > $R
+	( sleep 2; reload ) &
+	( sleep $WAIT; [ -f $P ] && exec /usr/sbin/oc-netapply rollback ) >/dev/null 2>&1 &
+	echo $! > /tmp/oc-net-timer
+	logger -t opencapsule "network change applied; waiting ${WAIT} s for confirmation"
+	;;
+confirm)
+	[ -f $P ] || exit 1
+	kill "$(cat /tmp/oc-net-timer 2>/dev/null)" 2>/dev/null
+	rm -f $P /tmp/oc-net-timer; rm -rf $PREV
+	printf '{"state":"kept","time":%s}\n' "$(date +%s)" > $R
+	logger -t opencapsule "network change confirmed"
+	;;
+rollback)
+	for c in network dhcp; do [ -f $PREV/$c ] && cp $PREV/$c /etc/config/$c; done
+	rm -f $P /tmp/oc-net-timer; rm -rf $PREV
+	printf '{"state":"rolled back","time":%s}\n' "$(date +%s)" > $R
+	logger -t opencapsule "network change not confirmed: previous settings restored"
+	reload
+	;;
+esac
+exit 0

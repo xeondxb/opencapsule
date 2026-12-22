@@ -1,0 +1,21 @@
+#!/bin/sh
+# OpenCapsule: set the box's time zone (scans were filed by UTC date).
+#   oc-timezone ZONE        IANA name, e.g. Asia/Karachi; must be in LuCI's zone table
+#   oc-timezone show        current zone name
+# Writes system.zonename + system.timezone (POSIX rule), applies it (/etc/TZ) and restarts cron, so
+# scheduled jobs and the date folders of new scans follow local time at once.
+case "${1:-}" in
+show) uci -q get system.@system[0].zonename || echo UTC; exit 0 ;;
+""|*[!A-Za-z0-9_/+-]*) echo "oc-timezone: not a time zone name" >&2; exit 1 ;;
+esac
+tz=$(ucode -L /usr/share/ucode -e 'import zones from "luci.zoneinfo"; print(zones[ARGV[0]] ?? "");' "$1" 2>/dev/null)
+[ "$1" = UTC ] && tz=UTC
+[ -n "$tz" ] || { echo "oc-timezone: unknown time zone $1" >&2; exit 1; }
+uci set system.@system[0].zonename="$1"
+uci set system.@system[0].timezone="$tz"
+uci commit system
+/etc/init.d/system reload >/dev/null 2>&1
+[ "$(cat /etc/TZ 2>/dev/null)" = "$tz" ] || echo "$tz" > /etc/TZ
+/etc/init.d/cron restart >/dev/null 2>&1
+/usr/sbin/oc-event "Time zone set to $1" 2>/dev/null
+echo ok

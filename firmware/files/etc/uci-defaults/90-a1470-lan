@@ -1,0 +1,43 @@
+#!/bin/sh
+# OpenCapsule network defaults: all four ports (lan1-lan3 + wan) as one
+# switch; address from the home router by DHCP; the box's own DHCP and DNS servers off;
+# no WAN, no routing. Fallback 192.168.254.1/24 only while no DHCP lease is held
+# (/etc/udhcpc.user.d/50-opencapsule). Bonjour name: opencapsule.local.
+# Update with settings kept (marker from 99-opencapsule-snapshot): the user's network settings stay.
+[ -f /etc/oc/configured ] && exit 0
+dev=$(uci -q show network | sed -n "s/^network\.\(@device\[[0-9]*\]\)\.name='br-lan'$/\1/p" | head -n1)
+[ -n "$dev" ] || dev=$(uci add network device)
+uci -q batch <<UCI
+set network.$dev.name='br-lan'
+set network.$dev.type='bridge'
+delete network.$dev.ports
+add_list network.$dev.ports='lan1'
+add_list network.$dev.ports='lan2'
+add_list network.$dev.ports='lan3'
+add_list network.$dev.ports='wan'
+delete network.wan
+delete network.wan6
+set network.lan.device='br-lan'
+set network.lan.proto='dhcp'
+set network.lan.hostname='OpenCapsule'
+set network.lan.reqopts='42'
+delete network.lan.ipaddr
+delete network.lan.netmask
+delete network.lan.ip6assign
+set dhcp.lan.ignore='1'
+set dhcp.lan.force='0'
+set dhcp.@dnsmasq[0].port='0'
+# The box is a client now: use the DNS servers from DHCP, not the switched-off local dnsmasq
+# (with 127.0.0.1 every lookup waits 5 s, and Samba connections took 25 s; build 9 test).
+set dhcp.@dnsmasq[0].localuse='0'
+delete dhcp.wan
+commit network
+commit dhcp
+UCI
+# firewall: no wan zone and no forwarding (the box does not route)
+while uci -q get firewall.@forwarding[0] >/dev/null; do uci -q delete firewall.@forwarding[0]; done
+for z in $(uci -q show firewall | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name='wan'$/\1/p" | sort -r); do uci -q delete firewall.$z; done
+uci -q set firewall.@defaults[0].forward='REJECT'
+uci -q delete firewall.@defaults[0].flow_offloading
+uci commit firewall
+exit 0

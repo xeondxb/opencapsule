@@ -1,0 +1,16 @@
+#!/usr/bin/ucode
+// Read-only: is this ext4 file system clean? (OpenCapsule, used by oc-diskguard;
+// the box has no dumpe2fs). Reads the superblock at byte 1024, writes nothing.
+//   oc-extstate /dev/sda1   prints "clean", "recovery" (journal not closed: crash, power cut),
+//                           "errors" (ext4 recorded an error) or "unknown"; exit 0 only for clean
+import * as fs from 'fs';
+let f = fs.open(ARGV[0], 'r');
+if (!f) { print("unknown\n"); exit(2); }
+f.seek(1024); let sb = f.read(256); f.close();
+if (length(sb) < 0x64) { print("unknown\n"); exit(2); }
+function u16(o) { return ord(sb, o) | (ord(sb, o + 1) << 8); }
+function u32(o) { return u16(o) | (u16(o + 2) << 16); }
+if (u16(0x38) != 0xef53) { print("unknown\n"); exit(2); }
+if (u16(0x3a) & 0x2) { print("errors\n"); exit(1); }        // s_state: EXT4_ERROR_FS
+if (u32(0x60) & 0x4) { print("recovery\n"); exit(1); }      // s_feature_incompat: RECOVER
+print("clean\n"); exit(0);

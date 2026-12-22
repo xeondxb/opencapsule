@@ -1,0 +1,30 @@
+#!/bin/sh /etc/rc.common
+# Boot self-check (OpenCapsule): runs before any disk is mounted (fstab is START=11).
+# If the low 32 KiB of RAM is not reserved, disk DMA could land in chip registers and backup
+# data would be wrong: lock every SATA disk read-only, keep the share off, amber light.
+START=09
+FLAG=/tmp/a1470-memcheck-failed
+
+lock_disks() {
+	local d
+	for d in /sys/class/block/sd*; do
+		[ -e "$d" ] || continue
+		hdparm -r1 "/dev/${d##*/}" >/dev/null 2>&1
+	done
+}
+
+boot() {
+	local msg
+	msg=$(/usr/sbin/a1470-memcheck 2>&1); rc=$?
+	if [ $rc -eq 0 ]; then
+		rm -f $FLAG
+		# START=09 runs before the log service (12): the kernel log keeps the line for logread
+		echo "$msg" > /dev/kmsg
+		return 0
+	fi
+	echo "$msg" > $FLAG
+	lock_disks
+	logger -p daemon.crit -t a1470-memcheck "$msg"
+	logger -p daemon.crit -t a1470-memcheck "data disk locked read-only, backup share off; this build must not be used with a backup disk"
+	echo "a1470-memcheck: $msg" > /dev/kmsg
+}

@@ -1,0 +1,10 @@
+#!/bin/sh /etc/rc.common
+# First backup/disk report after boot (later runs come from cron every 15 minutes).
+START=99
+boot() {
+	# memory self-check failed (a1470-memcheck): keep the backup share off
+	[ -f /tmp/a1470-memcheck-failed ] && /etc/init.d/samba4 stop >/dev/null 2>&1
+	# disk being checked or check failed after an unexpected stop (oc-diskguard): share off
+	[ -s /tmp/oc-diskcheck.json ] && /etc/init.d/samba4 stop >/dev/null 2>&1
+	( sleep 60; /usr/sbin/a1470-tmscan ) >/dev/null 2>&1 &
+}

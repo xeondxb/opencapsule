@@ -1,0 +1,10 @@
+# OpenCapsule: fallback address while there is no lease; router time servers (DHCP option 42).
+case "$1" in
+deconfig|leasefail|nak) /usr/sbin/oc-fallback add ;;
+bound|renew)
+	/usr/sbin/oc-fallback del
+	echo "${ntpsrv:-}" > /tmp/oc-router-ntp
+	echo "${router:-}" > /tmp/oc-router-gw
+	[ "$1" = bound ] && (sleep 5; /usr/sbin/oc-timesync; /usr/sbin/oc-mdns-check) >/dev/null 2>&1 &
+	;;
+esac

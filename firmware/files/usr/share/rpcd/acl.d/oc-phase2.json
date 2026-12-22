@@ -1,0 +1,13 @@
+{
+	"oc-disks": {
+		"description": "OpenCapsule Disks and Logs pages (Phase 2): disk wizard, USB format, logs",
+		"read": {
+			"ubus": { "oc-disk": [ "list", "job" ], "oc-log": [ "events", "today", "files" ] },
+			"cgi-io": [ "download" ],
+			"file": { "/etc/oc/events.log": [ "read" ], "/tmp/oc-log-today.txt": [ "read" ], "/mnt/ocsys/logs/system.log*": [ "read" ] }
+		},
+		"write": {
+			"ubus": { "oc-disk": [ "prepare", "usb_format" ], "oc-log": [ "prepare" ] }
+		}
+	}
+}

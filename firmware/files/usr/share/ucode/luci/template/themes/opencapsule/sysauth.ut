@@ -1,0 +1,104 @@
+{#
+ OpenCapsule sign-in page (OpenCapsule), shown by LuCI for every admin page without a session.
+ First-setup gate: while root has no password, admin login is closed
+ (/usr/sbin/oc-setupgate) and this page only lets you set the admin password, via the ubus call
+ "oc-setup set_admin_password" that is allowed without a login and only while no password exists.
+ The certificate fingerprint is shown so it can be compared with the browser's before typing.
+ The sign-in form is rendered by the server and works without JavaScript; setup needs JavaScript.
+-#}
+{%
+	import { getuid, getspnam } from 'luci.core';
+	const setup = (getuid() == 0 && getspnam('root')?.pwdp === '');
+	const st = ubus.call('oc-setup', 'status') ?? {};
+	const fp = st.fingerprint;   /* oc-cert gives it as AA:BB:..., upper case */
+	const otp = !setup && ubus.call('oc-totp', 'status')?.enabled;   /* two-factor sign-in (Phase 3) */
+-%}
+{# the theme's own header and footer, not LuCI's generic ones: those add luci.js, which only logs
+   "Access denied" without a session #}
+{% include('themes/opencapsule/header', { blank_page: true, no_luci_js: true }) %}
+<main id="maincontent" class="container oc-signin">
+	<h2>{{ setup ? _('Set the admin password') : _('Sign in') }}</h2>
+	{% if (setup): %}
+	<p>{{ _('This box has no admin password yet. Nothing can be changed until you set one: every admin page stays closed, from any computer.') }}</p>
+	{% endif %}
+	{# short notice on sign-in and first setup (roadmap): key points bold, soft red #}
+	<div class="oc-notice-box" role="note">
+		<strong>{{ _('No warranty, no guarantee. Use at your own risk.') }}</strong>
+		<strong>{{ _('Wi-Fi is not supported: connect by cable.') }}</strong>
+		<strong>{{ _('Keep your own backups.') }}</strong>
+		<a href="/help/#disclaimer">{{ _('Read the full disclaimer') }}</a>
+	</div>
+	<div class="oc-fp">
+		<p>{{ _('Check that your browser shows this certificate fingerprint (SHA-256) for this page. If it does not match, close the page.') }}</p>
+		<code>{{ fp ?? _('not available yet') }}</code>
+	</div>
+	{% if (setup): %}
+	<form id="oc-setup" class="cbi-section" autocomplete="off">
+		<input type="text" name="username" value="root" autocomplete="username" style="display:none" aria-hidden="true" tabindex="-1">
+		<div class="cbi-value">
+			<label class="cbi-value-title" for="oc-pw1">{{ _('New admin password') }}</label>
+			<div class="cbi-value-field"><input id="oc-pw1" type="password" autocomplete="new-password" minlength="10" maxlength="128" required></div>
+		</div>
+		<div class="cbi-value">
+			<label class="cbi-value-title" for="oc-pw2">{{ _('Same password again') }}</label>
+			<div class="cbi-value-field"><input id="oc-pw2" type="password" autocomplete="new-password" minlength="10" maxlength="128" required></div>
+		</div>
+		<p class="cbi-value-description">{{ _('10 to 128 characters. A long sentence is easy to remember and hard to guess.') }}</p>
+		<p class="oc-wifi-full">{{ _('Wi-Fi is not supported. OpenCapsule works over a network cable only: connect the box to your router with an Ethernet cable. Everything else (backups, shares, web admin, disk tools) works as described.') }}</p>
+		<div class="oc-disclaimer" id="oc-disclaimer">
+			<h3>{{ _('Disclaimer') }}</h3>
+			<p>{{ _('OpenCapsule is an independent, educational hobby project. Not affiliated with or endorsed by Apple.') }} <strong class="oc-warn">{{ _('There is NO WARRANTY and NO GUARANTEE of any kind. You use it entirely at your own risk.') }}</strong> <strong class="oc-warn">{{ _('Installing it can permanently damage your device and void any warranty;') }}</strong> {{ _('if your hardware breaks, that is your responsibility.') }} <strong class="oc-warn">{{ _('OpenCapsule does not guarantee that your backups work, are complete or can be restored:') }}</strong> {{ _('checking your backups and keeping other copies of important data is your responsibility. The authors and contributors are not liable for any damage, data loss or other harm.') }} <strong class="oc-warn">{{ _('Always keep your own backup of the original firmware and of your data.') }}</strong> <strong class="oc-warn">{{ _('Wi-Fi is not supported; connect by cable.') }}</strong> {{ _('AirPort and Time Capsule are trademarks of Apple Inc., used only to describe compatible hardware.') }}</p>
+		</div>
+		<label class="oc-accept"><input id="oc-accept" type="checkbox" required> {{ _('I understand: no warranty, no guarantee, I use it at my own risk.') }}</label>
+		<p id="oc-msg" class="alert-message warning" role="alert" hidden></p>
+		<div class="cbi-page-actions"><button class="btn cbi-button-positive" type="submit">{{ _('Set the admin password') }}</button></div>
+	</form>
+	<script>
+	(function() {
+		var f = document.getElementById('oc-setup'), m = document.getElementById('oc-msg');
+		function say(t) { m.textContent = t; m.hidden = false; }
+		f.addEventListener('submit', function(ev) {
+			ev.preventDefault();
+			var a = document.getElementById('oc-pw1').value, b = document.getElementById('oc-pw2').value;
+			if (a.length < 10) return say({{ sprintf('%J', _('Use at least 10 characters.')) }});
+			if (a !== b) return say({{ sprintf('%J', _('The two passwords are not the same.')) }});
+			var acc = document.getElementById('oc-accept').checked;
+			if (!acc) return say({{ sprintf('%J', _('Tick the box to confirm you have read the disclaimer.')) }});
+			f.querySelector('button').disabled = true;
+			fetch('/ubus', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call',
+					params: [ '00000000000000000000000000000000', 'oc-setup', 'set_admin_password', { password: a, accept: acc, zone: (function() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { return ''; } })() } ] }) })
+			.then(function(r) { return r.json(); })
+			.then(function(j) {
+				var r = j && j.result;
+				if (r && r[0] === 0 && r[1] && r[1].ok) { location.reload(); return; }
+				say((r && r[1] && r[1].message) || {{ sprintf('%J', _('The password was not saved. Try again.')) }});
+				f.querySelector('button').disabled = false;
+			})
+			.catch(function() { say({{ sprintf('%J', _('The box did not answer. Try again.')) }}); f.querySelector('button').disabled = false; });
+		});
+	})();
+	</script>
+	{% else %}
+	<form method="post" class="cbi-section">
+		{% if (fuser): %}
+		<p class="alert-message warning" role="alert">{{ otp ? _('Wrong password or code. Try again (after 5 wrong codes, wait 5 minutes).') : _('Wrong password. Try again.') }}</p>
+		{% endif %}
+		<input type="hidden" name="luci_username" value="root">
+		<div class="cbi-value">
+			<label class="cbi-value-title" for="luci_password">{{ _('Admin password') }}</label>
+			<div class="cbi-value-field"><input id="luci_password" name="luci_password" type="password" autocomplete="current-password" autofocus required></div>
+		</div>
+		{% if (otp): %}
+		<div class="cbi-value">
+			<label class="cbi-value-title" for="luci_otp">{{ _('Code from your authenticator app') }}</label>
+			<div class="cbi-value-field"><input id="luci_otp" name="luci_otp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="11" required>
+				<div class="cbi-value-description">{{ _('6 digits. Lost your phone? Use one of your recovery codes instead.') }}</div></div>
+		</div>
+		{% endif %}
+		<div class="cbi-page-actions"><button class="btn cbi-button-positive" type="submit">{{ _('Sign in') }}</button></div>
+	</form>
+	{% endif %}
+	<p><a href="/help/">{{ _('Help guide') }}</a></p>
+</main>
+{% include('themes/opencapsule/footer', { blank_page: true }) %}

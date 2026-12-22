@@ -1,0 +1,30 @@
+#!/bin/sh
+# SSH policy for the A1470 (OpenCapsule). Run at boot and after password/key changes.
+#  - root has no password: password login is off; SSH runs only if a key is installed
+#  - root has a password: SSH on (LAN only); password login allowed unless the owner chose
+#    "keys only" (flag file /etc/a1470/ssh-keys-only) and at least one key exists
+KEYS=/etc/dropbear/authorized_keys
+FLAG=/etc/a1470/ssh-keys-only
+pw=$(awk -F: '$1=="root"{print $2}' /etc/shadow)
+case "$pw" in ''|'*'|'!'*|'x') haspw=0 ;; *) haspw=1 ;; esac
+nkeys=0; [ -s $KEYS ] && nkeys=$(grep -c '^\(ssh-\|ecdsa-\)' $KEYS)
+
+if [ $haspw = 0 ]; then
+	pwauth=off
+	[ $nkeys -gt 0 ] && enable=1 || enable=0
+else
+	enable=1
+	if [ -f $FLAG ] && [ $nkeys -gt 0 ]; then pwauth=off; else pwauth=on; fi
+fi
+# two-factor sign-in on (Phase 3): SSH has no second factor, so no password login over SSH;
+# with no key SSH stays off (the web admin, with the code, is the way in)
+if [ "$(uci -q get opencapsule.totp.enabled)" = 1 ]; then
+	pwauth=off; [ $nkeys -gt 0 ] && enable=1 || enable=0
+fi
+uci -q set dropbear.@dropbear[0].Interface='lan'
+uci -q set dropbear.@dropbear[0].PasswordAuth=$pwauth
+uci -q set dropbear.@dropbear[0].RootPasswordAuth=$pwauth
+uci -q set dropbear.@dropbear[0].enable=$enable
+uci commit dropbear
+[ "$1" = "boot" ] || /etc/init.d/dropbear restart >/dev/null 2>&1
+logger -t a1470-sshguard "root password: $haspw, keys: $nkeys, password login: $pwauth, ssh: $enable"

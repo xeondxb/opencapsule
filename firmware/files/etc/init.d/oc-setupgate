@@ -1,0 +1,5 @@
+#!/bin/sh /etc/rc.common
+# First-setup gate (OpenCapsule): close admin login while no admin password is set.
+START=12
+boot() { /usr/sbin/oc-setupgate apply; }
+start() { /usr/sbin/oc-setupgate apply; }

@@ -1,0 +1,19 @@
+From: OpenCapsule (OpenCapsule)
+Subject: bcma: gpio: register 32 GPIO lines on BCM53018
+
+BCM53018 (Northstar, Apple AirPort Time Capsule A1470) has the same 32-line ChipCommon
+GPIO block as BCM4707, but its chip ID was missing from the list, so only 16 lines were
+registered. On the A1470 that left GPIO 23 (LED enable, Apple drives it high) and
+GPIO 22 (reset button) unusable: the device-tree hog and gpio-keys failed silently.
+Proven on the bench 2026-12-19 by setting GPIO 23 directly.
+
+--- a/drivers/bcma/driver_gpio.c
++++ b/drivers/bcma/driver_gpio.c
+@@ -192,6 +192,7 @@ int bcma_gpio_init(struct bcma_drv_cc *c
+ 
+ 	switch (bus->chipinfo.id) {
+ 	case BCMA_CHIP_ID_BCM4707:
++	case BCMA_CHIP_ID_BCM53018:
+ 	case BCMA_CHIP_ID_BCM5357:
+ 	case BCMA_CHIP_ID_BCM53572:
+ 	case BCMA_CHIP_ID_BCM53573:

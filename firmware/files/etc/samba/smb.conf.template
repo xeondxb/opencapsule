@@ -1,0 +1,70 @@
+# Samba for the OpenCapsule box (A1470 hardware) (OpenCapsule).
+# Replaces OpenWrt's default template: SMB3 only, sign-in required, no guests,
+# no empty passwords, macOS Time Machine (vfs_fruit), LAN only.
+# The share sections are written by /etc/init.d/samba4 from /etc/config/samba4.
+[global]
+	netbios name = |NAME|
+	interfaces = |INTERFACES|
+	bind interfaces only = yes
+	server string = |DESCRIPTION|
+	unix charset = |CHARSET|
+	workgroup = |WORKGROUP|
+
+	## security: user sign-in only
+	security = user
+	passdb backend = tdbsam
+	map to guest = Never
+	restrict anonymous = 2
+	invalid users = root
+	guest account = nobody
+	usershare max shares = 0
+
+	## protocol: SMB 3.0 or newer only (macOS 10.10+ and Windows 8+), no NetBIOS
+	server min protocol = SMB3
+	client min protocol = SMB3
+	disable netbios = yes
+	smb ports = 445
+	# SMB signing: On / Auto / Off, default Off (faster on this CPU).
+	# Written by /usr/sbin/oc-smbsigning from uci opencapsule.smb.signing.
+	include = /etc/samba/oc-signing.conf
+	# When signing is used: AES-128-CMAC first: about 3x faster than GMAC on this CPU (no AES/NEON units; docs/smb_speed_b8.md)
+	server smb3 signing algorithms = AES-128-CMAC, AES-128-GMAC, HMAC-SHA256
+	ntlm auth = ntlmv2-only
+
+	## macOS: Apple extensions for every share (must be global for consistent AAPL negotiation)
+	vfs objects = catia fruit streams_xattr
+	fruit:aapl = yes
+	# no Apple model id: Samba's default model, generic Finder icon
+	fruit:metadata = stream
+	fruit:encoding = native
+	fruit:veto_appledouble = no
+	fruit:nfs_aces = no
+	fruit:posix_rename = yes
+	fruit:wipe_intentionally_left_blank_rfork = yes
+	fruit:delete_empty_adfiles = yes
+	fruit:zero_file_id = yes
+	ea support = yes
+
+	## Bonjour (Avahi): Samba registers _smb._tcp, _device-info._tcp and _adisk._tcp
+	multicast dns register = yes
+	mdns name = mdns
+
+	## housekeeping
+	deadtime = 15
+	enable core files = no
+	load printers = no
+	printcap name = /dev/null
+	disable spoolss = yes
+	printing = bsd
+	log level = 1
+	logging = syslog@1
+	socket options = IPTOS_LOWDELAY TCP_NODELAY
+
+	## Time Machine size limit: one limit for all users, and an own limit per user,
+	## written by /usr/sbin/a1470-tmuser from uci opencapsule.tm. %U = the user who signs in; a user
+	## without an own file keeps the limit for all users. (Not set on the share itself, or it would win.)
+	include = /etc/samba/oc-tmlimit.conf
+	include = /etc/samba/oc-tmuser/%U.conf
+
+	## extra shares (Scans folder), written by /usr/sbin/oc-scans; must stay the last line of [global]
+	include = /etc/samba/oc-shares.conf

@@ -1,0 +1,122 @@
+#!/bin/sh
+# OpenCapsule second copy of the backups (Phase 3 item 1): rsync of /mnt/tcdata/TimeMachine (all backup
+# users) to a USB drive or to another computer over SSH, on a daily schedule or on demand.
+#   oc-copy status            JSON: settings, last run, state of a running copy
+#   oc-copy run [cron]        start a copy in the background ("cron": only at the set hour, once a day)
+#   oc-copy key               SSH public key of the box for the target (made on first use)
+#   oc-copy test              test the SSH connection (accepts and stores the target's host key)
+#   oc-copy wipe              reset: SSH key and stored host key removed, copy off
+# Settings (uci opencapsule.copy): enabled 0|1, target usb|ssh, usb_id (oc-disk id of the drive),
+# host, port, user, path (target folder), hour 0-23.
+# Secrets live only in /etc/oc/secrets (flash, 0700), never on the disk or in logs; the long reset wipes
+# them (oc-reset). The USB drive is mounted read-write only while a copy runs (/mnt/oc-copy), then
+# unmounted. A copy mirrors the backups: files deleted on the box are deleted on the copy too, so the copy
+# is a second copy of the current backups, not an archive. Errors: key event + fault light text.
+SEC=/etc/oc/secrets; KEY=$SEC/copy_key; KH=$SEC/copy_known_hosts; SRC=/mnt/tcdata/TimeMachine/
+ST=/tmp/oc-copy.json; LOG=/tmp/oc-copy.log; PID=/tmp/oc-copy.pid; MNT=/mnt/oc-copy; LAST=/etc/oc/copy-last.json
+set -u
+die() { echo "oc-copy: $*" >&2; exit 1; }
+g() { uci -q get opencapsule.copy.$1; }
+js() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n\r'; }
+running() { [ -f $PID ] && kill -0 "$(cat $PID)" 2>/dev/null; }
+
+ensure_key() {
+	mkdir -p $SEC && chmod 0700 $SEC
+	[ -s $KEY ] || dropbearkey -t ed25519 -f $KEY >/dev/null 2>&1 || die "could not make an SSH key"
+	chmod 0600 $KEY
+}
+pubkey() { dropbearkey -y -f $KEY 2>/dev/null | grep '^ssh-' | sed 's/ [^ ]*$/ opencapsule-copy/'; }
+# dbclient keeps accepted host keys in /root/.ssh/known_hosts (-y: accept a new host on first use)
+ssh_cmd() { echo "dbclient -i $KEY -p ${1:-22} -y"; }
+# limit SECONDS CMD...: runs CMD, stops it after SECONDS (busybox has no timeout); 124 = took too long.
+# dbclient has no connect timeout, and a computer that is off can make it wait for minutes.
+limit() {
+	local s=$1 p i=0; shift
+	"$@" & p=$!
+	while kill -0 $p 2>/dev/null; do [ $i -ge $s ] && { kill $p 2>/dev/null; wait $p 2>/dev/null; return 124; }; i=$((i + 1)); sleep 1; done
+	wait $p
+}
+
+state() { # state text [ok|failed|running]
+	printf '{"state":"%s","text":"%s","started":%s,"time":%d}\n' "$2" "$(js "$1")" "${STARTED:-0}" "$(date +%s)" > $ST
+}
+finish() { # ok|failed text
+	state "$2" "$1"
+	printf '{"result":"%s","text":"%s","time":%d,"target":"%s"}\n' "$1" "$(js "$2")" "$(date +%s)" "$(g target)" > $LAST
+	if [ "$1" = ok ]; then rm -f /tmp/oc-copy-failed; /usr/sbin/oc-event "Second copy finished: $2"
+	else echo "$2" > /tmp/oc-copy-failed; /usr/sbin/oc-event "Second copy FAILED: $2"; fi
+	rm -f $PID
+}
+
+usb_dev() { # the drive with the chosen oc-disk id
+	local want=$(g usb_id) d
+	for d in $(ls /sys/block | grep '^sd'); do
+		[ "$(/usr/sbin/oc-disk transport $d 2>/dev/null)" = usb ] || continue
+		[ "$(/usr/sbin/oc-disk id $d 2>/dev/null)" = "$want" ] && { echo $d; return 0; }
+	done
+	return 1
+}
+
+do_copy() {
+	trap 'umount $MNT 2>/dev/null' EXIT
+	local t=$(g target) out rc
+	grep -q ' /mnt/tcdata ext4 rw' /proc/mounts || { finish failed "the backup disk is not available"; return; }
+	if [ "$t" = usb ]; then
+		state "Mounting the USB drive" running
+		local d; d=$(usb_dev) || { finish failed "the USB drive for the copy is not connected"; return; }
+		local p=/dev/${d}1; [ -b $p ] || p=/dev/$d
+		mkdir -p $MNT; umount $MNT 2>/dev/null
+		mount -o rw,noatime,nodev,nosuid,noexec $p $MNT 2>>$LOG || { finish failed "the USB drive could not be mounted (format it on the Disks page)"; return; }
+		mkdir -p $MNT/OpenCapsule-copy || { finish failed "the USB drive is read-only or full"; return; }
+		state "Copying to the USB drive" running
+		# -rt: names, folders and times (exFAT/FAT keep no owners); --modify-window for FAT times
+		rsync -rt --delete --modify-window=2 --partial --timeout=300 --stats $SRC $MNT/OpenCapsule-copy/ >> $LOG 2>&1; rc=$?
+		sync; umount $MNT 2>>$LOG
+	else
+		[ -s $KEY ] || { finish failed "no SSH key yet: open the Second copy page"; return; }
+		state "Connecting to $(g host)" running
+		limit 30 dbclient -i $KEY -p "$(g port)" -y "$(g user)@$(g host)" true </dev/null >>$LOG 2>&1; rc=$?
+		[ $rc = 124 ] && { finish failed "the computer $(g host) did not answer within 30 seconds (is it on?)"; return; }
+		[ $rc = 0 ] || { finish failed "could not sign in to $(g host) with the box's key ($(grep -v '^$' $LOG | tail -n 1 | cut -c1-120))"; return; }
+		state "Copying to $(g host)" running
+		# --timeout: stop if the connection stalls for 5 minutes
+		rsync -a --delete --partial --timeout=300 --stats -e "$(ssh_cmd "$(g port)")" $SRC "$(g user)@$(g host):$(g path)/" >> $LOG 2>&1; rc=$?
+	fi
+	if [ $rc = 0 ]; then
+		out=$(sed -n 's/^Total transferred file size: \([0-9,]*\).*/\1/p' $LOG | tail -n 1 | tr -d ,)
+		finish ok "$(( ${out:-0} / 1048576 )) MB changed, copy up to date"
+	else
+		finish failed "rsync stopped with code $rc ($(grep -v '^$' $LOG | tail -n 1 | cut -c1-120))"
+	fi
+}
+
+case "${1:-}" in
+status)
+	printf '{"enabled":%s,"target":"%s","usb_id":"%s","host":"%s","port":"%s","user":"%s","path":"%s","hour":"%s","key":%s,"running":%s,"now":%s,"last":%s}\n' \
+		"$([ "$(g enabled)" = 1 ] && echo true || echo false)" "$(js "$(g target)")" "$(js "$(g usb_id)")" "$(js "$(g host)")" \
+		"$(js "$(g port)")" "$(js "$(g user)")" "$(js "$(g path)")" "$(js "$(g hour)")" "$([ -s $KEY ] && echo true || echo false)" \
+		"$(running && echo true || echo false)" "$(cat $ST 2>/dev/null || echo null)" "$(cat $LAST 2>/dev/null || echo null)" ;;
+run)
+	[ "$(g enabled)" = 1 ] || { [ "${2:-}" = cron ] && exit 0; die "the second copy is off"; }
+	if [ "${2:-}" = cron ]; then
+		[ "$(date +%H | sed 's/^0//')" = "$(g hour)" ] || exit 0
+		[ -f $LAST ] && [ $(( $(date +%s) - $(sed -n 's/.*"time":\([0-9]*\).*/\1/p' $LAST) )) -lt 72000 ] && exit 0
+	fi
+	running && die "a copy is already running"
+	STARTED=$(date +%s); : > $LOG
+	( do_copy ) </dev/null >/dev/null 2>&1 & echo $! > $PID
+	echo started ;;
+key) ensure_key; pubkey ;;
+test)
+	ensure_key
+	h=$(g host); u=$(g user); port=$(g port); [ -n "$h" ] && [ -n "$u" ] || die "set the computer's address and user first"
+	out=$(limit 30 dbclient -i $KEY -p "${port:-22}" -y "$u@$h" "echo oc-ok; ls -d '$(g path)' >/dev/null 2>&1 && echo oc-path" 2>&1 </dev/null)
+	[ $? = 124 ] && die "the computer $h did not answer within 30 seconds (is it on?)"
+	echo "$out" | grep -q oc-ok || die "no connection: $(echo "$out" | tail -n 1 | cut -c1-160)"
+	echo "$out" | grep -q oc-path && echo "connected, folder found" || echo "connected, but the folder $(g path) does not exist yet" ;;
+wipe)
+	rm -f $KEY $KEY.pub $KH $LAST /tmp/oc-copy-failed /root/.ssh/known_hosts
+	uci -q set opencapsule.copy.enabled=0; uci -q commit opencapsule ;;
+*) die "usage: oc-copy status|run [cron]|key|test|wipe" ;;
+esac
+exit 0

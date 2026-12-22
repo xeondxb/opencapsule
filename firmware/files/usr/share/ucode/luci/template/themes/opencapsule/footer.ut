@@ -1,0 +1,23 @@
+{%
+	import { readfile } from 'fs';
+	const oc_build = trim(readfile('/etc/opencapsule_build') ?? '');
+-%}
+		{% if (!blank_page): %}
+		</main>
+		<footer class="oc-foot">
+			<span>OpenCapsule {{ oc_build }}, built on {{ version.distname }} {{ version.distversion }}</span>
+			<a href="/help/">{{ _('Help guide') }}</a>
+			<p class="oc-notice">{{ _('No warranty, no guarantee. Use at your own risk.') }} <a href="/help/#disclaimer">{{ _('Read the disclaimer.') }}</a></p>
+		</footer>
+		</div>
+		</div>
+		<nav class="oc-tabbar" id="oc-tabbar" aria-label="{{ _('Main pages') }}"></nav>
+		<script>L.require('menu-opencapsule')</script>
+		{% else %}
+		{# sign-in and first-setup pages (the short notice on every page) #}
+		<footer class="oc-foot oc-foot-blank">
+			<p class="oc-notice">{{ _('No warranty, no guarantee. Use at your own risk.') }} <a href="/help/#disclaimer">{{ _('Read the disclaimer.') }}</a></p>
+		</footer>
+		{% endif %}
+	</body>
+</html>

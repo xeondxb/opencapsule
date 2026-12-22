@@ -1,0 +1,246 @@
+#!/usr/bin/ucode
+// Backup and disk report for the A1470 "Backups" page (OpenCapsule).
+// Writes /tmp/a1470-backups.json and /tmp/a1470-smart.json. Read-only on the disk:
+// it lists folders, reads plist files and sizes, never writes to /mnt/tcdata.
+// Run by cron every 15 minutes and from the Backups page ("Refresh").
+import * as fs from 'fs';
+
+const BASE = '/mnt/tcdata/TimeMachine';
+const OUT = '/tmp/a1470-backups.json', SMART = '/tmp/a1470-smart.json';
+
+function sh(cmd) {
+	let p = fs.popen(cmd);
+	if (!p) return { out: '', rc: -1 };
+	let out = p.read('all');
+	let rc = p.close();
+	return { out, rc };
+}
+function q(s) { return "'" + replace(s, "'", "'\\''") + "'"; }
+
+function plist_value(text, key) {
+	// value after <key>KEY</key> in an XML plist (string, integer, date, true/false)
+	let m = match(text, regexp('<key>' + replace(key, '.', '\\.') + '</key>\\s*<(string|integer|date|real|true|false)\\s*/?>([^<]*)'));
+	if (!m) return null;
+	return (m[1] == 'true' || m[1] == 'false') ? (m[1] == 'true') : m[2];
+}
+function plist_text(path) {
+	let t = fs.readfile(path, 65536);
+	if (t == null) return null;
+	return (substr(t, 0, 6) == 'bplist') ? 'binary' : t;
+}
+
+function iso2epoch(s) {
+	let m = match(s ?? '', /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/);
+	return m ? timegm({ year: +m[1], mon: +m[2], mday: +m[3], hour: +m[4], min: +m[5], sec: +m[6] }) : null;
+}
+
+function scan_bundle(user, dir, name) {
+	let path = dir + '/' + name;
+	let b = { user, computer: replace(name, /\.(sparsebundle|backupbundle)$/, ''), path: name };
+	let du = sh('du -sk ' + q(path) + ' 2>/dev/null');
+	b.size_kb = +(split(trim(du.out), '\t')[0] ?? 0);
+
+	// last completed backup from SnapshotHistory (macOS 11+ APFS backups)
+	let hist = plist_text(path + '/com.apple.TimeMachine.SnapshotHistory.plist');
+	b.snapshots = 0; b.last_backup = null; b.dates = [];
+	if (hist && hist != 'binary') {
+		let re = /<key>com\.apple\.backupd\.SnapshotCompletionDate<\/key>\s*<date>([^<]+)<\/date>/g;
+		let all = match(hist, re);
+		for (let m in (all ?? [])) {
+			let e = iso2epoch(m[1]);
+			b.snapshots++;
+			if (e) push(b.dates, e);
+			if (e && (b.last_backup == null || e > b.last_backup)) b.last_backup = e;
+		}
+		// snapshot timeline on the Backups page (Phase 2): the newest 400 completion times
+		b.dates = sort(b.dates, (x, y) => x - y);
+		if (length(b.dates) > 400) b.dates = slice(b.dates, -400);
+	}
+	// machine info and Apple's own verification result
+	let mid = plist_text(path + '/com.apple.TimeMachine.MachineID.plist');
+	if (mid && mid != 'binary') {
+		b.model = plist_value(mid, 'com.apple.backupd.ModelID');
+		let v = plist_value(mid, 'VerificationState');
+		b.verification = (v == null) ? null : +v;
+	}
+	// fallback for the time: newest change of the bundle or its band folder
+	let st1 = fs.stat(path), st2 = fs.stat(path + '/bands');
+	b.changed = max(st1?.mtime ?? 0, st2?.mtime ?? 0);
+
+	if (b.verification == 2) b.state = 'failed verification';
+	else if (b.snapshots > 0) b.state = 'complete';
+	else if (b.size_kb > 0) b.state = 'no finished backup yet';
+	else b.state = 'empty';
+	return b;
+}
+
+// Backups page cards (roadmap Phase 3 item 11): the model name a computer reports, shown only to describe
+// the user's own computer (exception to the naming rule).
+const MODELS = { MacBookPro: 'MacBook Pro', MacBookAir: 'MacBook Air', MacBook: 'MacBook', iMacPro: 'iMac Pro', iMac: 'iMac',
+	Macmini: 'Mac mini', MacPro: 'Mac Pro', Mac: 'Mac', VirtualMac: 'Mac (virtual machine)' };
+function model_name(id) {
+	let m = match(id ?? '', /^([A-Za-z]+)[0-9]/);
+	return m ? (MODELS[m[1]] ?? m[1]) : null;
+}
+
+// Address of each computer that has its backup open right now, read from /proc (smbstatus is not in
+// the image): every smbd process serves one client; its open files show which backup it has open and its
+// TCP socket (port 445) the client's address. Remembered in /tmp, so a card can show the last address.
+function hexip(h) {
+	if (length(h) == 8) return join('.', map([ 6, 4, 2, 0 ], (o) => '' + hex(substr(h, o, 2))));
+	if (length(h) == 32 && substr(h, 0, 24) == '0000000000000000FFFF0000') return hexip(substr(h, 24, 8));
+	return null;
+}
+function sockets() {
+	let r = {};
+	for (let f in [ '/proc/net/tcp', '/proc/net/tcp6' ]) {
+		for (let l in split(fs.readfile(f) ?? '', '\n')) {
+			let c = split(trim(l), /\s+/);
+			if (length(c) < 10 || c[3] != '01') continue;                     // established only
+			let loc = split(c[1], ':'), rem = split(c[2], ':');
+			if (hex(loc[1]) != 445) continue;
+			let ip = hexip(rem[0]);
+			if (ip) r[c[9]] = ip;
+		}
+	}
+	return r;
+}
+function addresses(list) {
+	let seen = json(fs.readfile('/tmp/oc-backup-ips.json') ?? '{}') ?? {}, open = {}, sock = sockets();
+	for (let pid in (fs.lsdir('/proc') ?? [])) {
+		let comm = match(pid, /^[0-9]+$/) ? trim(fs.readfile('/proc/' + pid + '/comm') ?? '') : '';
+		if (substr(comm, 0, 5) != 'smbd[') continue;              // one process per client: "smbd[10.0.1.2]"
+		let cm = match(comm, /^smbd\[([0-9a-fA-F.:]+)\]$/);       // the name is cut at 15 characters
+		let ip = cm ? cm[1] : null, files = [];
+		for (let fd in (fs.lsdir('/proc/' + pid + '/fd') ?? [])) {
+			let t = fs.readlink('/proc/' + pid + '/fd/' + fd) ?? '', m = match(t, /^socket:\[([0-9]+)\]$/);
+			if (m) { if (!ip && sock[m[1]]) ip = sock[m[1]]; } else push(files, t);
+		}
+		if (!ip) continue;
+		for (let b in list) for (let t in files) if (index(t, b.lockkey) >= 0) open[b.computer] = ip;
+	}
+	for (let k in open) seen[k] = { ip: open[k], time: time() };
+	fs.writefile('/tmp/oc-backup-ips.json', sprintf('%J', seen));
+	return { open, seen };
+}
+
+function win_entry(user, path, pc, kind) {
+	let du = sh('du -sk ' + q(path) + ' 2>/dev/null'), newest = 0;
+	let f = sh('find ' + q(path) + ' -maxdepth 2 -type d 2>/dev/null | head -n 200');
+	for (let d in split(trim(f.out), '\n')) { let st = fs.stat(d); if (st && st.mtime > newest) newest = st.mtime; }
+	let size_kb = +(split(trim(du.out), '\t')[0] ?? 0);
+	return { user, computer: pc, path: replace(path, /^.*\/Windows\//, ''), lockkey: '/' + pc, os: 'windows', kind, model: null, size_kb,
+		snapshots: newest ? 1 : 0, last_backup: newest || null, changed: newest, dates: [],
+		state: size_kb > 0 ? 'complete' : 'empty' };
+}
+
+// Windows image backups ("Backup and Restore") and File History in the Windows share: one card per PC
+function scan_windows() {
+	let res = [], W = '/mnt/tcdata/Windows';
+	for (let user in (fs.lsdir(W) ?? [])) {
+		for (let kind in [ 'WindowsImageBackup', 'FileHistory' ]) {
+			let dir = W + '/' + user + '/' + kind;
+			for (let pc in (fs.lsdir(dir) ?? [])) {
+				let path = dir + '/' + pc;
+				if (fs.stat(path)?.type != 'directory') continue;
+				if (kind == 'FileHistory') {   // FileHistory/<windows user>/<PC>
+					for (let pc2 in (fs.lsdir(path) ?? [])) push(res, win_entry(user, path + '/' + pc2, pc2, 'Windows File History'));
+				} else push(res, win_entry(user, path, pc, 'Windows image'));
+			}
+		}
+	}
+	return res;
+}
+function scan_backups() {
+	let res = [];
+	for (let user in (fs.lsdir(BASE) ?? [])) {
+		let dir = BASE + '/' + user;
+		if (fs.stat(dir)?.type != 'directory') continue;
+		for (let e in (fs.lsdir(dir) ?? []))
+			if (match(e, /\.(sparsebundle|backupbundle)$/)) push(res, scan_bundle(user, dir, e));
+	}
+	for (let b in res) { b.os = 'mac'; b.kind = 'Mac backup'; b.model_name = model_name(b.model); b.lockkey = '/' + b.path; }
+	res = [ ...res, ...scan_windows() ];
+	let a = addresses(res);
+	for (let b in res) delete b.lockkey;
+	for (let b in res) {
+		let k = b.computer;
+		if (a.open[k]) { b.ip = a.open[k]; b.connected = true; }
+		else if (a.seen[k]) { b.ip = a.seen[k].ip; b.ip_time = a.seen[k].time; }
+	}
+	return res;
+}
+
+// Disk health for people (Phase 2): good / watch / replace. Raw SMART counts; limits chosen
+// from the counters that predict failure best (reallocated, pending, uncorrectable sectors).
+// "replace" also turns the front light amber (a1470-fand reads /tmp/oc-disk-replace).
+function rate(s) {
+	let a = s.attrs ?? {}, r = [], lvl = 'good';
+	let v = (k) => +(a[k] ?? 0);
+	let bad = function(t) { lvl = 'replace'; push(r, t); };
+	let watch = function(t) { if (lvl == 'good') lvl = 'watch'; push(r, t); };
+	if (s.passed === false) bad('The disk reports that it is failing (SMART)');
+	let re = v('Reallocated_Sector_Ct'), pe = v('Current_Pending_Sector'), un = v('Offline_Uncorrectable'), ru = v('Reported_Uncorrect');
+	if (re >= 100 || pe >= 10 || un >= 10 || ru >= 50)
+		bad(sprintf('Many damaged areas (%d replaced, %d waiting, %d unreadable)', re, pe, max(un, ru)));
+	else if (re || pe || un || ru)
+		watch(sprintf('A few damaged areas (%d replaced, %d waiting, %d unreadable)', re, pe, max(un, ru)));
+	if (v('UDMA_CRC_Error_Count') > 0) watch(sprintf('%d data transfer errors (cable or connector)', v('UDMA_CRC_Error_Count')));
+	if (s.temperature != null && s.temperature >= 50) watch(sprintf('Running hot (%d °C)', s.temperature));
+	if (s.power_on_hours != null && s.power_on_hours >= 50000) watch(sprintf('Old disk: switched on for %d years', s.power_on_hours / 8766));
+	s.health = lvl; s.reasons = r;
+}
+
+function smart() {
+	if (!fs.access('/dev/sda')) return { present: false };
+	// do not wake a sleeping disk: keep the previous report while it is in standby
+	if (index(sh('hdparm -C /dev/sda 2>/dev/null').out, 'active/idle') < 0) return null;
+	let r = sh('/usr/sbin/a1470-smart /dev/sda 2>/dev/null');
+	let j = json(trim(r.out) || '{}');
+	if (j.error) return { present: true, time: time(), error: j.error };
+	let s = { present: true, time: time(), model: trim(fs.readfile('/sys/block/sda/device/model') ?? ''),
+		capacity: +trim(fs.readfile('/sys/block/sda/size') ?? '0') * 512,
+		passed: j.passed, failing: j.failing, temperature: j.temperature,
+		power_on_hours: j.power_on_hours, attrs: j.attrs };
+	if (s.passed === false) fs.writefile('/tmp/a1470-smart-failed', 'SMART health check failed\n');
+	else fs.unlink('/tmp/a1470-smart-failed');
+	rate(s);
+	if (s.health == 'replace') fs.writefile('/tmp/oc-disk-replace', s.reasons[0] + '\n');
+	else fs.unlink('/tmp/oc-disk-replace');
+	return s;
+}
+
+// Computers that need a look (the page only says "Your backups are
+// safe." when every computer backed up recently). Written to the report for the web admin and
+// to /tmp/oc-attention for a1470-fand, which turns the front light amber, so both agree.
+// "Recently": opencapsule.backup.late_days, default 7 (Time Machine runs hourly).
+function attention(list) {
+	let late = +(trim(sh("uci -q get opencapsule.backup.late_days").out) || 7), now = time(), r = [];
+	for (let b in list) {
+		let last = b.last_backup ?? (b.snapshots > 0 ? b.changed : null);
+		let days = int((now - (last ?? b.changed ?? now)) / 86400);
+		if (b.state == 'failed verification')
+			push(r, { computer: b.computer, days, text: sprintf("Time Machine found a problem with %s's backup", b.computer) });
+		else if (days >= late)
+			push(r, { computer: b.computer, days, text: last
+				? sprintf("%s hasn't backed up in %d days", b.computer, days)
+				: sprintf("%s hasn't finished a backup in %d days", b.computer, days) });
+	}
+	return sort(r, (a, b) => b.days - a.days);
+}
+
+// Never wake a sleeping disk for the 15-minute scan (Phase 2 disk sleep): keep the last list.
+// "force" (the Backups page's Refresh, after disk setup) scans anyway.
+let mounted = (index(fs.readfile('/proc/mounts') ?? '', ' /mnt/tcdata ') >= 0);
+let awake = index(sh('hdparm -C /dev/sda 2>/dev/null').out, 'active/idle') >= 0;
+let prev = json(fs.readfile(OUT) ?? 'null');
+let fresh = mounted && (awake || ARGV[0] == 'force' || !prev?.mounted);
+let report = { time: time(), mounted, asleep: !awake,
+	scanned: fresh ? time() : (prev?.scanned ?? prev?.time),
+	backups: fresh ? scan_backups() : (mounted ? (prev?.backups ?? []) : []) };
+report.attention = attention(report.backups);
+if (length(report.attention)) fs.writefile('/tmp/oc-attention', report.attention[0].text + '\n');
+else fs.unlink('/tmp/oc-attention');
+fs.writefile(OUT + '.tmp', sprintf('%J', report)); fs.rename(OUT + '.tmp', OUT);
+let s = smart();
+if (s) { fs.writefile(SMART + '.tmp', sprintf('%J', s)); fs.rename(SMART + '.tmp', SMART); }

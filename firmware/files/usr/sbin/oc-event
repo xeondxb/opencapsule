@@ -1,0 +1,13 @@
+#!/bin/sh
+# oc-event "text": a key event (setup, disk, shutdown, faults, firmware) kept on the flash in
+# /etc/oc/events.log, so it survives restarts and a missing disk. Small on purpose (flash wear):
+# only rare events, at most 300 lines kept. Also goes to the system log.
+[ -n "$1" ] || { echo "usage: oc-event TEXT" >&2; exit 1; }
+F=/etc/oc/events.log
+mkdir -p /etc/oc
+logger -t oc-event "$*"
+# before the clock is set the box says so, instead of a 1970 date
+if [ "$(date +%Y)" -ge 2025 ]; then t=$(date '+%Y-%m-%d %H:%M:%S'); else t="(clock not set)"; fi
+printf '%s %s\n' "$t" "$(echo "$*" | tr -d '\r' | tr '\n' ' ' | cut -c1-300)" >> $F
+[ "$(wc -l < $F)" -gt 400 ] && { tail -n 300 $F > $F.tmp && mv $F.tmp $F; }
+exit 0

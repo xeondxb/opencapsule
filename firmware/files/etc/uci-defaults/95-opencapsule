@@ -1,0 +1,25 @@
+#!/bin/sh
+# OpenCapsule first-boot settings (build 9).
+# Time: our own sync (oc-timesync) instead of sysntpd; no internet time by default.
+uci -q set system.ntp.enabled='0'
+uci -q set system.ntp.enable_server='0'
+uci -q commit system
+/etc/init.d/sysntpd disable 2>/dev/null
+# Web admin: per-device certificate named after the box; redirect-only listener on port 80
+uci -q set uhttpd.defaults.commonname='OpenCapsule'
+uci -q set uhttpd.main.redirect_https='1'
+uci -q commit uhttpd
+# Theme
+uci -q set luci.themes.OpenCapsule='/luci-static/opencapsule'
+uci -q set luci.main.mediaurlbase='/luci-static/opencapsule'
+uci -q commit luci
+/etc/init.d/oc-hosts enable
+# First-setup gate: no admin login until the admin password is set
+/etc/init.d/oc-setupgate enable
+/usr/sbin/oc-setupgate apply
+# SMB signing (default off): make sure the setting exists and the Samba include matches it
+uci -q get opencapsule.smb >/dev/null || { uci set opencapsule.smb=smb; uci set opencapsule.smb.signing='off'; uci commit opencapsule; }
+/usr/sbin/oc-smbsigning apply
+# Time Machine limits: for all users + per user; moves an older share limit over
+/usr/sbin/a1470-tmuser apply
+exit 0

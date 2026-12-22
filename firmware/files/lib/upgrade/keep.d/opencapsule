@@ -1,0 +1,5 @@
+/etc/oc/
+/etc/a1470/
+/etc/samba/oc-shares.conf
+/etc/samba/oc-signing.conf
+/etc/opencapsule/defaults/

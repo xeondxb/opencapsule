@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Help: your OpenCapsule backup box</title>
+<style>
+:root { color-scheme: light; }
+body { margin: 0; background: #fbfbf9; color: #23272b; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+main { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 .4rem; }
+h2 { font-size: 21px; margin: 2.2rem 0 .5rem; padding-top: 1rem; border-top: 1px solid #dde1df; }
+h3 { font-size: 17px; margin: 1.4rem 0 .3rem; }
+p, li { max-width: 68ch; }
+a { color: #2f63c8; }
+code { font-size: 14px; background: #f0f2f1; padding: .05rem .3rem; border-radius: 4px; }
+.light { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; vertical-align: -.05rem; margin-right: .35rem; }
+.g { background: #3e9f4e; } .a { background: #d9922e; }
+table { border-collapse: collapse; margin: .6rem 0; }
+td, th { text-align: left; padding: .35rem .9rem .35rem 0; border-bottom: 1px solid #e4e7e5; vertical-align: top; }
+nav ul { padding-left: 1.1rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>Your OpenCapsule backup box</h1>
+<p>This box keeps Time Machine backups of your Macs on its own disk, on your home network. This guide covers first setup, connecting it, adding a Mac, what the settings do, and how to get back in after a wrong setting.</p>
+<nav><ul>
+<li><a href="#setup">First setup</a></li>
+<li><a href="#router">Connecting it to your home router</a></li>
+<li><a href="#mac">Adding a Mac to Time Machine</a></li>
+<li><a href="#light">What the front light means</a></li>
+<li><a href="#settings">What each setting does</a></li>
+<li><a href="#recover">Recovering from a wrong network setting</a></li>
+<li><a href="#cert">The browser's certificate warning</a></li>
+<li><a href="#off">Shutting down</a></li>
+<li><a href="#privacy">Your data and a reset</a></li>
+<li><a href="#wifi">Wi-Fi</a></li>
+<li><a href="#disclaimer">Disclaimer</a></li>
+<li><a href="#about">About OpenCapsule</a></li>
+</ul></nav>
+
+<h2 id="setup">First setup</h2>
+<ol>
+<li>Connect any of the four network ports to your home router with a network cable, then plug in the power.</li>
+<li>Wait about two minutes, until the front light turns green.</li>
+<li>On a computer on the same network, open <code>https://opencapsule.local</code>. If that name does not work, look up the box's address in your router's list of devices (it is called OpenCapsule).</li>
+<li>Your browser warns about the certificate the first time. See <a href="#cert">the certificate warning</a>. The first page shows the certificate fingerprint: check that your browser shows the same one, then continue.</li>
+<li>The first page asks you to set the admin password (10 characters or more). Until it is set, every admin page stays closed, from any computer. Then sign in with it.</li>
+<li>Open <strong>Backups</strong> and add a backup user for each person, with a password of at least 8 characters.</li>
+</ol>
+
+<h2 id="router">Connecting it to your home router</h2>
+<p>All four ports work as one switch, so any port will do. By default the box asks your router for an address, like a computer does. Its own DHCP server is off, so it never interferes with your router.</p>
+<table>
+<tr><th>Mode</th><th>When to use it</th></tr>
+<tr><td>From my router (default)</td><td>Almost always. Find the box as <code>opencapsule.local</code>.</td></tr>
+<tr><td>Fixed address</td><td>If you want the address never to change. Pick one outside your router's own address range.</td></tr>
+<tr><td>Standalone</td><td>Only for a direct cable to one computer, with no router. The box then hands out addresses itself, but only if no other DHCP server answers.</td></tr>
+</table>
+<h3>Fallback address</h3>
+<p>While no router gives the box an address (for example on a desk, with only a computer attached), it can always be reached at <strong>https://192.168.254.1</strong>. Set the computer's network adapter to the fixed address 192.168.254.2, mask 255.255.255.0, to reach it there. The fallback disappears as soon as a router gives the box an address.</p>
+
+<h2 id="mac">Adding a Mac to Time Machine</h2>
+<ol>
+<li>Create a backup user for this person on the <strong>Backups</strong> page.</li>
+<li>On the Mac: System Settings, General, Time Machine, Add Backup Disk. Choose <strong>Backups on OpenCapsule</strong>.</li>
+<li>Sign in with the backup user's name and password, not your Mac password. The box never asks for your Mac password.</li>
+<li>Switch on <strong>Encrypt backups</strong> on the Mac. Then the backup can only be read with your encryption password, even by someone who takes the disk out of the box.</li>
+</ol>
+<p>The first backup copies everything and takes a few hours (roughly 45 GB an hour). After that, hourly backups only copy what changed.</p>
+
+<h2 id="light">What the front light means</h2>
+<table>
+<tr><td><span class="light g"></span>Green</td><td>Everything is fine. (If you chose a dark light, it stays off while all is fine.)</td></tr>
+<tr><td><span class="light a"></span>Amber, steady</td><td>Needs attention: too hot, a fan problem, disk health, or the self-check. The Overview page says why.</td></tr>
+<tr><td><span class="light a"></span>Amber, slow blink</td><td>Starting up.</td></tr>
+<tr><td><span class="light g"></span>Green, slow blink</td><td>Shut down: safe to unplug.</td></tr>
+<tr><td>Amber while you hold the reset button</td><td>Steady after 2 seconds: release now for a network reset. Fast blink after 10 seconds: release now for first setup.</td></tr>
+</table>
+
+<h2 id="settings">What each setting does</h2>
+<p>The menu has two modes. <strong>Normal</strong> shows the day-to-day pages. <strong>Advanced</strong> shows everything. When an advanced setting differs from its default, the Overview page lists it.</p>
+<table>
+<tr><th>Page</th><th>Mode</th><th>What it does</th></tr>
+<tr><td>Overview</td><td>Normal</td><td>Whether all is fine, disk space and health, address, clock, temperatures.</td></tr>
+<tr><td>Backups</td><td>Normal</td><td>Backups per computer, backup users and their passwords, the backup size limit.</td></tr>
+<tr><td>Restart and shut down</td><td>Normal</td><td>Restart, or prepare the box to be unplugged.</td></tr>
+<tr><td>Help</td><td>Both</td><td>This guide.</td></tr>
+<tr><td>Network</td><td>Advanced</td><td>Address mode, fallback address, each port on or off and its speed. Changes are undone after 90 seconds unless you confirm them.</td></tr>
+<tr><td>Hardware</td><td>Advanced</td><td>Fan mode, the status light, a reset button test, USB devices. Safety limits are shown but cannot be changed.</td></tr>
+<tr><td>Time</td><td>Advanced</td><td>Where the box gets its time: your router, your browser, internet time servers (off by default).</td></tr>
+<tr><td>Certificate</td><td>Advanced</td><td>The HTTPS certificate's fingerprint and dates; use your own certificate.</td></tr>
+<tr><td>Status, System, Services, Network (stock)</td><td>Advanced</td><td>The standard OpenWrt pages, for anything not covered above.</td></tr>
+</table>
+
+<h2 id="recover">Recovering from a wrong network setting</h2>
+<ol>
+<li><strong>Wait 90 seconds.</strong> A network change that you did not confirm is undone by itself.</li>
+<li><strong>Try <code>https://opencapsule.local</code></strong> or the address in your router's device list.</li>
+<li><strong>Use the fallback address</strong> <code>https://192.168.254.1</code> with a direct cable (see <a href="#router">above</a>), if no router gives the box an address.</li>
+<li><strong>Press the reset button</strong> (small hole on the back, a straightened paper clip works) and hold it <strong>2 to 9 seconds</strong>, until the light turns amber. Release: the network settings go back to the defaults. Nothing else changes.</li>
+<li>Holding it <strong>10 seconds or more</strong> (fast amber blink) returns the box to first setup: the admin password, SSH keys and the backup users' passwords are cleared. Your backups stay on the disk.</li>
+</ol>
+<p>A press shorter than 2 seconds does nothing, so you can test the button on the Hardware page.</p>
+
+<h2 id="cert">The browser's certificate warning</h2>
+<p>The web admin only uses HTTPS. The box made its own certificate the first time it started, unique to this box. Public certificate authorities cannot vouch for an address on a home network, so your browser shows a warning the first time. Open <strong>Certificate</strong> in the web admin (Advanced) and compare the fingerprint there with the one your browser shows (in the warning page's details). If they match, it is safe to continue. You can also upload your own certificate on that page.</p>
+
+<h2 id="off">Shutting down</h2>
+<p>The box cannot switch itself off. On <strong>Restart and shut down</strong>, choose Shut down: the box stops the backup share, finishes writing and parks the disk. When the front light blinks green slowly, pull the plug. Plug it back in to start again.</p>
+
+<h2 id="privacy">Your data and a reset</h2>
+<p>The box never looks inside your backups and never asks for your Mac's password. A reset never erases or unlocks backups. Someone with the box in their hands could still take the disk out, so switch on Time Machine's own encryption on each Mac: then a stolen box or disk gives away the hardware, not your files.</p>
+<p>This box runs OpenCapsule, built on OpenWrt. It is not an Apple product.</p>
+
+<h2 id="wifi">Wi-Fi</h2>
+<p>Wi-Fi is not supported. OpenCapsule works over a network cable only: connect the box to your router with an Ethernet cable. Everything else (backups, shares, web admin, disk tools) works as described.</p>
+
+<h2 id="disclaimer">Disclaimer</h2>
+<p>OpenCapsule is an independent, educational hobby project. Not affiliated with or endorsed by Apple. There is NO WARRANTY and NO GUARANTEE of any kind. You use it entirely at your own risk. Installing it can permanently damage your device and void any warranty; if your hardware breaks, that is your responsibility. OpenCapsule does not guarantee that your backups work, are complete or can be restored: checking your backups and keeping other copies of important data is your responsibility. The authors and contributors are not liable for any damage, data loss or other harm. Always keep your own backup of the original firmware and of your data. Wi-Fi is not supported; connect by cable. AirPort and Time Capsule are trademarks of Apple Inc., used only to describe compatible hardware.</p>
+<p>Tested only on the A1470 tower hardware (board 820-3403-C). OpenCapsule is free software under the GNU GPL version 2, like OpenWrt, with no warranty; the programs it contains keep their own licenses.</p>
+
+<h2 id="about">About OpenCapsule</h2>
+<p>OpenCapsule, by Muhammad Amir.</p>
+<p>Project page: <a href="https://opensource.amir.ws/opencapsule" rel="noopener noreferrer">opensource.amir.ws/opencapsule</a> (opens only if you click it; the box itself makes no connection to it).</p>
+<p>Version: <span id="oc-version">shown on the Help page in the web admin</span></p>
+</main>
+</body>
+</html>

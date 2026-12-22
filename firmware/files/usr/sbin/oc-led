@@ -1,0 +1,11 @@
+#!/bin/sh
+# oc-led <state>: front light for button stages and safe shutdown (OpenCapsule).
+# a1470-fand owns the light otherwise; "release" hands it back.
+A=/sys/class/leds/amber:status; G=/sys/class/leds/green:status
+set1() { echo "$2" > $1/trigger; case "$2" in none) echo "$3" > $1/brightness ;; timer) echo "$3" > $1/delay_on; echo "$4" > $1/delay_off ;; esac; }
+case "$1" in
+stage-net)   set1 $G none 0; set1 $A none 1 ;;            # button held 2 s: network reset stage
+stage-setup) set1 $G none 0; set1 $A timer 100 100 ;;      # button held 10 s: first-setup stage
+safe)        set1 $A none 0; set1 $G timer 1000 1000 ;;    # shut down: safe to unplug
+release)     rm -f /tmp/.a1470-led-set ;;                  # a1470-fand sets the light again
+esac

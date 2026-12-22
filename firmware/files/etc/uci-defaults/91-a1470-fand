@@ -1,0 +1,4 @@
+#!/bin/sh
+# enable the A1470 fan daemon at boot
+/etc/init.d/a1470-fand enable
+exit 0

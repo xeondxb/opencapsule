@@ -1,0 +1,16 @@
+#!/bin/sh
+# Phase 3 (build 12a): dashboard data every 5 minutes (saved to the disk only piggy-backed on disk use).
+grep -q oc-stats /etc/crontabs/root 2>/dev/null || echo '*/5 * * * * /usr/sbin/oc-stats' >> /etc/crontabs/root
+# Scans folder (off until the owner sets it up on the Scans page); sorter every minute (cheap when idle)
+uci -q get opencapsule.scans >/dev/null || { uci set opencapsule.scans=scans; uci set opencapsule.scans.enabled='0'; uci commit opencapsule; }
+grep -q 'oc-scans sort' /etc/crontabs/root 2>/dev/null || echo '* * * * * /usr/sbin/oc-scans sort' >> /etc/crontabs/root
+grep -q 'oc-scans push run' /etc/crontabs/root 2>/dev/null || echo '*/5 * * * * /usr/sbin/oc-scans push run' >> /etc/crontabs/root
+[ -f /etc/samba/oc-shares.conf ] || echo '# Scans folder off (oc-scans)' > /etc/samba/oc-shares.conf
+# second copy: checked every hour, runs once a day at the chosen hour when switched on
+uci -q get opencapsule.copy >/dev/null || { uci set opencapsule.copy=copy; uci set opencapsule.copy.enabled='0'; uci set opencapsule.copy.hour='3'; uci set opencapsule.copy.port='22'; uci commit opencapsule; }
+grep -q 'oc-copy run' /etc/crontabs/root 2>/dev/null || echo '5 * * * * /usr/sbin/oc-copy run cron' >> /etc/crontabs/root
+mkdir -p /etc/oc/secrets && chmod 0700 /etc/oc/secrets
+# e-mail new scans (off by default): queue sent every 5 minutes
+uci -q get opencapsule.mail >/dev/null || { uci set opencapsule.mail=mail; uci set opencapsule.mail.enabled='0'; uci set opencapsule.mail.port='587'; uci commit opencapsule; }
+grep -q 'oc-mail run' /etc/crontabs/root 2>/dev/null || echo '*/5 * * * * /usr/sbin/oc-mail run' >> /etc/crontabs/root
+exit 0

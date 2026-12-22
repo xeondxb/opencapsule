@@ -1,0 +1,28 @@
+#!/bin/sh
+# SMB signing setting (OpenCapsule): off (default) / auto / on.
+# Writes /etc/samba/oc-signing.conf, included by the Samba template, then reloads Samba
+# (new connections use it; Samba stays off while the disk check holds the share off).
+#   oc-smbsigning set off|auto|on    save and apply
+#   oc-smbsigning apply              write the file from the saved setting (first boot)
+F=/etc/samba/oc-signing.conf
+write() {
+	case "$1" in
+		on) v=mandatory ;;
+		auto) v=auto ;;
+		*) v=disabled ;;
+	esac
+	printf '\tserver signing = %s\n' "$v" > "$F.tmp" && mv "$F.tmp" "$F"
+}
+case "$1" in
+	set)
+		case "$2" in off|auto|on) ;; *) echo "use: oc-smbsigning set off|auto|on"; exit 1 ;; esac
+		uci -q get opencapsule.smb >/dev/null || uci set opencapsule.smb=smb
+		uci set opencapsule.smb.signing="$2" && uci commit opencapsule
+		write "$2"
+		logger -t opencapsule "SMB signing set to $2"
+		[ -s /tmp/oc-diskcheck.json ] || /etc/init.d/samba4 reload >/dev/null 2>&1
+		echo "SMB signing: $2" ;;
+	apply)
+		write "$(uci -q get opencapsule.smb.signing || echo off)" ;;
+	*) echo "use: oc-smbsigning set off|auto|on | apply"; exit 1 ;;
+esac

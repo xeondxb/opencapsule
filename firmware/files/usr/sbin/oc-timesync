@@ -1,0 +1,28 @@
+#!/bin/sh
+# OpenCapsule time sync : 1. the home router (time servers it
+# announces by DHCP option 42, then the router itself), 2. the browser at sign-in (web admin,
+# rpcd "oc" set_time), 3. internet time servers: OFF by default. Every success is written
+# to the clock chip (a1470-rtc save, Apple's 1970 year base). Result: /tmp/oc-time.json
+OUT=/tmp/oc-time.json
+try() { # $1 server, $2 source -> 0 if the clock was set
+	ntpd -n -q -N -p "$1" >/dev/null 2>&1 & pid=$!
+	i=0; while kill -0 $pid 2>/dev/null; do
+		i=$((i + 1)); [ $i -ge 8 ] && { kill $pid 2>/dev/null; return 1; }; sleep 1
+	done
+	wait $pid || return 1
+	/usr/sbin/a1470-rtc save >/dev/null 2>&1
+	printf '{"ok":true,"source":"%s","server":"%s","time":%s}\n' "$2" "$1" "$(date +%s)" > $OUT
+	logger -t opencapsule "time set from $2 ($1), written to the clock chip"
+	return 0
+}
+# the router's announced time servers, then the router itself, each address once
+routers() { for a in $(cat /tmp/oc-router-ntp /tmp/oc-router-gw 2>/dev/null); do echo "$a"; done | awk '!seen[$0]++'; }
+if [ "$(uci -q get opencapsule.time.router)" != 0 ]; then
+	for s in $(routers); do try "$s" router && exit 0; done
+fi
+if [ "$(uci -q get opencapsule.time.internet)" = 1 ]; then
+	for s in $(uci -q get opencapsule.time.internet_server); do try "$s" internet && exit 0; done
+fi
+printf '{"ok":false,"source":"","server":"","time":%s,"tried":"%s"}\n' "$(date +%s)" \
+	"$(echo $(routers))" > $OUT
+exit 1

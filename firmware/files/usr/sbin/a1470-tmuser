@@ -1,0 +1,136 @@
+#!/bin/sh
+# Time Machine users on the A1470 (OpenCapsule).
+#   a1470-tmuser list
+#   a1470-tmuser add <name>          password read from stdin (one line)
+#   a1470-tmuser passwd <name>       password read from stdin (one line)
+#   a1470-tmuser limit <GB>          size limit for all users, 0 = no limit
+#   a1470-tmuser ulimit <name> <GB|all>   own limit for one user (0 = no limit), "all" = as for all users
+#   a1470-tmuser limits              "<name> <GB>" for users with an own limit
+#   a1470-tmuser apply               write the Samba limit files from uci (boot, after changes)
+#   a1470-tmuser del <name> keep|delete   remove the user; keep (default) or delete its backups
+#   a1470-tmuser usage               "<name> <KiB used>" per user
+# A user is a system account without login shell, member of group "tmusers",
+# with a Samba password and a private folder /mnt/tcdata/TimeMachine/<name> (mode 0700).
+# Passwords never appear on a command line or in a log.
+set -u
+BASE=/mnt/tcdata/TimeMachine
+die() { echo "error: $*" >&2; exit 1; }
+valid_name() { echo "$1" | grep -Eq '^[a-z][a-z0-9_-]{0,30}$'; }
+read_pw() {
+	IFS= read -r PW || true
+	PW=$(printf "%s" "$PW" | tr -d "\r")
+	[ ${#PW} -ge 8 ] || die "password must have at least 8 characters"
+	[ ${#PW} -le 128 ] || die "password too long"
+}
+next_uid() { awk -F: 'BEGIN{m=1000} $3>m && $3<60000 {m=$3} END{print m+1}' /etc/passwd; }
+# Limits live in uci (kept by updates): opencapsule.tm.limit_gb, list opencapsule.tm.user_limit "<name>:<GB>"
+LIMDIR=/etc/samba/oc-tmuser
+tm_section() { uci -q get opencapsule.tm >/dev/null || { uci set opencapsule.tm=tm; uci set opencapsule.tm.limit_gb=0; }; }
+user_limit() { uci -q get opencapsule.tm.user_limit | tr ' ' '\n' | awk -F: -v u="$1" '$1==u{print $2}'; }
+set_user_limit() {   # <name> <GB|""> ("" = remove the own limit)
+	tm_section
+	for E in $(uci -q get opencapsule.tm.user_limit); do case "$E" in "$1":*) uci del_list opencapsule.tm.user_limit="$E" ;; esac; done
+	[ -n "$2" ] && uci add_list opencapsule.tm.user_limit="$1:$2"
+	uci commit opencapsule
+}
+apply_limits() {
+	G=$(uci -q get opencapsule.tm.limit_gb); G=${G:-0}
+	mkdir -p "$LIMDIR"
+	if [ "$G" -gt 0 ] 2>/dev/null; then echo "fruit:time machine max size = ${G}G" > /etc/samba/oc-tmlimit.conf
+	else echo "# no limit for all users" > /etc/samba/oc-tmlimit.conf; fi
+	rm -f "$LIMDIR"/*.conf
+	# every user gets a file (an empty one keeps the limit for all users), so Samba never misses an include
+	for N in $(grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' ' '); do
+		L=$(user_limit "$N")
+		if [ -n "$L" ]; then echo "fruit:time machine max size = ${L}G" > "$LIMDIR/$N.conf"
+		else echo "# $N: limit for all users" > "$LIMDIR/$N.conf"; fi
+	done
+	# share held off after an unexpected stop (oc-diskguard): no reload, it could start Samba
+	[ -s /tmp/oc-diskcheck.json ] || /etc/init.d/samba4 reload >/dev/null 2>&1
+	return 0
+}
+in_group() { awk -F: -v u="$1" '$1=="tmusers"{n=split($4,a,",");for(i=1;i<=n;i++)if(a[i]==u)f=1} END{exit !f}' /etc/group; }
+
+case "${1:-}" in
+list)
+	grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' '\n' | grep -v '^$' ;;
+add)
+	N="${2:-}"; valid_name "$N" || die "name: lower-case letters, digits, - and _, max 31, starting with a letter"
+	[ "$N" = scanner ] && die "the name scanner is kept for the printer"
+	grep -q "^$N:" /etc/passwd && die "user $N exists"
+	read_pw
+	grep -q " /mnt/tcdata " /proc/mounts || die "data disk not mounted"
+	U=$(next_uid)
+	echo "$N:x:$U:1000:Time Machine user:/var/empty:/bin/false" >> /etc/passwd
+	echo "$N:*:0:0:99999:7:::" >> /etc/shadow
+	if grep -q '^tmusers:x:1000:$' /etc/group; then sed -i "s/^tmusers:x:1000:\$/tmusers:x:1000:$N/" /etc/group
+	else sed -i "s/^\(tmusers:x:1000:.*\)\$/\1,$N/" /etc/group; fi
+	mkdir -p "$BASE/$N" && chown "$N:tmusers" "$BASE/$N" && chmod 0700 "$BASE/$N"
+	printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s -a "$N" >/dev/null || die "smbpasswd failed"
+	apply_limits
+	logger -t a1470-tmuser "user $N added"
+	echo "user $N added" ;;
+passwd)
+	N="${2:-}"; valid_name "$N" && in_group "$N" || die "no such Time Machine user"
+	read_pw
+	printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s "$N" >/dev/null || die "smbpasswd failed"
+	logger -t a1470-tmuser "password changed for $N"
+	echo "password changed" ;;
+del)
+	N="${2:-}"; MODE="${3:-keep}"
+	valid_name "$N" && in_group "$N" || die "no such backup user"
+	case "$MODE" in keep|delete) ;; *) die "say keep or delete" ;; esac
+	# not while the user is connected: a Mac or PC may be backing up right now
+	if command -v smbstatus >/dev/null 2>&1 && smbstatus -b 2>/dev/null | awk -v u="$N" '$2==u{f=1} END{exit !f}'; then
+		die "$N is connected right now (a backup may be running). Try again when that computer has finished, or switch it off first."
+	fi
+	smbpasswd -x "$N" >/dev/null 2>&1
+	set_user_limit "$N" ""; rm -f "$LIMDIR/$N.conf"
+	for F in /etc/passwd /etc/shadow; do awk -F: -v u="$N" '$1!=u' "$F" > "$F.oc-new" && cat "$F.oc-new" > "$F" && rm -f "$F.oc-new"; done
+	awk -F: -v OFS=: -v u="$N" '$1=="tmusers"{n=split($4,a,",");s="";for(i=1;i<=n;i++)if(a[i]!=u&&a[i]!="")s=s (s==""?"":",") a[i];$4=s}1' /etc/group > /etc/group.oc-new \
+		&& cat /etc/group.oc-new > /etc/group && rm -f /etc/group.oc-new
+	if [ "$MODE" = delete ]; then
+		[ -d "$BASE/$N" ] && rm -rf -- "${BASE:?}/$N"
+		logger -t a1470-tmuser "user $N deleted with its backups"
+		echo "user $N and its backups deleted"
+	else
+		# kept, locked to root; adding a user with the same name later gives the backups back
+		[ -d "$BASE/$N" ] && chown root:root "$BASE/$N" && chmod 0700 "$BASE/$N"
+		logger -t a1470-tmuser "user $N deleted, backups kept"
+		echo "user $N deleted; its backups are kept"
+	fi ;;
+usage)
+	for N in $(grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' ' '); do
+		[ -d "$BASE/$N" ] || continue
+		if command -v timeout >/dev/null 2>&1; then K=$(timeout 20 du -sk "$BASE/$N" 2>/dev/null | cut -f1)
+		else K=$(du -sk "$BASE/$N" 2>/dev/null | cut -f1); fi
+		echo "$N ${K:-}"
+	done ;;
+limit)
+	G="${2:-}"; echo "$G" | grep -Eq '^[0-9]{1,6}$' || die "limit in GB, digits only"
+	tm_section; uci set opencapsule.tm.limit_gb="$G"; uci commit opencapsule
+	# the share itself carries no limit any more (it would override the per-user files)
+	uci -q delete samba4.timemachine.timemachine_maxsize && uci commit samba4
+	apply_limits
+	echo "limit set" ;;
+ulimit)
+	N="${2:-}"; G="${3:-}"
+	valid_name "$N" && in_group "$N" || die "no such backup user"
+	if [ "$G" = all ]; then set_user_limit "$N" ""
+	else echo "$G" | grep -Eq '^[0-9]{1,6}$' || die "limit in GB, digits only, or all"; set_user_limit "$N" "$G"; fi
+	apply_limits
+	echo "limit saved for $N" ;;
+limits)
+	for E in $(uci -q get opencapsule.tm.user_limit); do echo "$E" | tr ':' ' '; done ;;
+apply)
+	tm_section; uci commit opencapsule
+	# boxes from before 2026-12-20 kept the limit on the share: move it to the limit for all users
+	OLD=$(uci -q get samba4.timemachine.timemachine_maxsize)
+	if [ -n "$OLD" ]; then
+		uci set opencapsule.tm.limit_gb="$OLD"; uci commit opencapsule
+		uci delete samba4.timemachine.timemachine_maxsize; uci commit samba4
+	fi
+	apply_limits ;;
+*)
+	sed -n '2,12p' "$0"; exit 2 ;;
+esac
