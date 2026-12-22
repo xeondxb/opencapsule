@@ -2,6 +2,11 @@
 """OpenCapsule NVRAM tool: read, check and change the network-boot setting in the
 A1470 tower's NVRAM block (the 64 KiB "FLSH" block at chip offset 0x80000).
 
+Use only on a device you own. These tools talk to your own box using its own admin password, through
+settings the device already provides. They do not crack, bypass or remove any lock, encryption or copy
+protection, and they contain no code or firmware from the original manufacturer. They change settings on
+your device. Use them only if you understand the risk, and only on hardware you own or are allowed to modify.
+
 It follows the rules in docs/FLASHING.md, Appendix B, and changes nothing but `boot_config`.
 It only reads and writes files on your PC. It never talks to the box.
 

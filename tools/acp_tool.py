@@ -2,6 +2,11 @@
 """OpenCapsule ACP tool: switch on the maintenance login (SSH) on the A1470 tower's
 original firmware, as in docs/FLASHING.md step 3.
 
+Use only on a device you own. These tools talk to your own box using its own admin password, through
+settings the device already provides. They do not crack, bypass or remove any lock, encryption or copy
+protection, and they contain no code or firmware from the original manufacturer. They change settings on
+your device. Use them only if you understand the risk, and only on hardware you own or are allowed to modify.
+
 ACP is the box's own setup protocol (TCP port 5009). This client was written for the
 project from the public protocol description in airpyrt-tools (MIT licence); no code was copied.
 

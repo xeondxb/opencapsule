@@ -124,6 +124,8 @@ the file **`a1470.bin`** by TFTP from **10.0.1.2**. It does not use DHCP for thi
 
 ## 3. Get access on the original firmware
 
+> **Use only on a device you own.** These tools talk to your own box using its own admin password, through settings the device already provides. They do not crack, bypass or remove any lock, encryption or copy protection, and they contain no code or firmware from the original manufacturer. They change settings on your device. Use them only if you understand the risk, and only on hardware you own or are allowed to modify.
+
 You need a root login (SSH) on the box's original firmware to read the flash and to change the boot entry.
 The original firmware has a maintenance login that is off by default. You turn it on with Apple's setup
 protocol (ACP).

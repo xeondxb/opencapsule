@@ -13,6 +13,10 @@ web admin, backup users with space limits, disk health checks and a Windows back
 > checking your backups and keeping other copies of important data is your responsibility. Always keep your
 > own backup of the original firmware and of your data. AirPort and Time Capsule are trademarks of Apple Inc.,
 > used only to describe compatible hardware.
+>
+> Modifying your device may void any remaining warranty and can make it unusable. You are responsible for
+> following the laws of your country. This project is provided for education and personal use, as is, with no
+> warranty of any kind.
 
 - **Wi-Fi is not supported.** Connect the box to your router with a network cable.
 - **Tested hardware:** only the A1470 tower model (802.11ac), board 820-3403-C. Other models use different
@@ -20,6 +24,20 @@ web admin, backup users with space limits, disk health checks and a Windows back
 - **No ready-made images.** You build the firmware yourself (`docs/BUILD.md`) and install it by hand
   (`docs/FLASHING.md`).
 - **Nothing of Apple's is included.** No Apple firmware, files or text are distributed here.
+
+## Responsible use
+
+### Tools notice
+**Use only on a device you own.** These tools talk to your own box using its own admin password, through settings the device already provides. They do not crack, bypass or remove any lock, encryption or copy protection, and they contain no code or firmware from the original manufacturer. They change settings on your device. Use them only if you understand the risk, and only on hardware you own or are allowed to modify.
+
+### Interoperability
+OpenCapsule exists so owners can keep using hardware they already own after official support ended. The protocol client was written independently from publicly available documentation of the protocol; no original code was copied. No original firmware is included or distributed. You must back up your own device's firmware yourself before changing anything.
+
+### Trademarks
+OpenCapsule is an independent hobby project. It is not affiliated with, endorsed by or supported by Apple Inc. "AirPort", "Time Capsule", "Time Machine", "Mac" and "macOS" are trademarks of Apple Inc., used here only to describe compatibility.
+
+### Contact for concerns
+If you believe anything here infringes your rights, please contact me through the GitHub repository and I will review it promptly.
 
 ## What you get
 
