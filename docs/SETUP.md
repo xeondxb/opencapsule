@@ -71,7 +71,7 @@ Every computer gets its **own backup user**: that keeps backups apart and lets y
 On a Windows 10/11 PC (64-bit):
 1. Install the **.NET 8 SDK** (dotnet.microsoft.com), **Inno Setup 6** (jrsoftware.org) and **Git for Windows**
    (git-scm.com).
-2. Get the project with `git clone <repository address>`, then open **PowerShell** in the project's `windows` folder.
+2. Get the project with `git clone https://github.com/xeondxb/opencapsule.git`, then open **PowerShell** in the project's `windows` folder.
 3. Download restic, the backup engine the app uses (BSD-2-Clause licence). The script checks the download against
    the official checksums published with restic:
    ```

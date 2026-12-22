@@ -118,11 +118,11 @@ In the Ubuntu window (or a Linux terminal):
 
 ```
 cd ~
-git clone <repository address>
+git clone https://github.com/xeondxb/opencapsule.git
 cd opencapsule
 ```
 
-Use the address from the green **Code** button on the project's GitHub page; it ends in `.git`.
+This is the project on GitHub: https://github.com/xeondxb/opencapsule
 
 **Keep the project inside Linux** (in `~`, your Linux home folder), not on a Windows drive (`/mnt/c/...`).
 On a Windows drive the build is much slower, and file permissions break it.
