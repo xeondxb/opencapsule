@@ -43,6 +43,24 @@ static class Program
             case "--settings": RunOnce(mode, () => new SettingsForm()); break;
             case "--summary": RunOnce(mode, () => new SummaryForm(firstBackup: true)); break;
             default:   // tray (sign-in), --status (shortcut, installer)
+                // Never run the tray as administrator: Windows then blocks the tray icon's clicks and the "show"
+                // signal from normal starts, so nothing opens (0.1.3 installer started it elevated). Start a normal
+                // copy through Explorer (which runs without administrator rights) and leave.
+                if (RunsElevatedByUac())
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Environment.ProcessPath + "\"") { UseShellExecute = false });
+                        if (mode == "--status")   // then ask the normal copy to show its window once it is up
+                            for (int i = 0; i < 50; i++)
+                            {
+                                Thread.Sleep(200);
+                                try { using var ev = EventWaitHandle.OpenExisting(ShowEvent); ev.Set(); break; } catch { }
+                            }
+                        return;
+                    }
+                    catch { }   // Explorer not available: run as we are
+                }
                 using (var m = new Mutex(true, TrayMutex, out var first))
                 {
                     if (!first)
@@ -58,6 +76,22 @@ static class Program
                 break;
         }
     }
+
+    /// <summary>True only for a UAC-elevated copy ("Run as administrator", or started by the installer).
+    /// With UAC off every program has full rights and Explorer too, so this is false there (no restart loop).</summary>
+    static bool RunsElevatedByUac()
+    {
+        try
+        {
+            using var id = WindowsIdentity.GetCurrent();
+            var buf = System.Runtime.InteropServices.Marshal.AllocHGlobal(4);
+            try { return GetTokenInformation(id.Token, 18 /*TokenElevationType*/, buf, 4, out _) && System.Runtime.InteropServices.Marshal.ReadInt32(buf) == 2 /*Full*/; }
+            finally { System.Runtime.InteropServices.Marshal.FreeHGlobal(buf); }
+        }
+        catch { return false; }
+    }
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr info, int len, out int ret);
 
     /// <summary>One window per admin mode; a second start activates the first one.</summary>
     static void RunOnce(string mode, Func<Form> make)

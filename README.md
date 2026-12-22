@@ -36,15 +36,17 @@ web admin, backup users with space limits, disk health checks and a Windows back
 | Folder | What is in it |
 |---|---|
 | `firmware/` | The OpenWrt additions for the A1470: device tree (`dts/`), image recipe (`device-a1470.mk`), start-up stub, patches (`patches/`), the files placed on the box (`files/`: web admin, services, settings), two small C programs (`src/`), a diagnostic overlay (`files-diag/`) and the build recipe (`build/`) |
-| `windows/` | Source code of the OpenCapsule Backup app for Windows (C#, .NET 8) and the recovery program |
-| `docs/` | `BUILD.md` (building the firmware), `FLASHING.md` (installing it by hand), `SETUP.md` (using the box and the apps), `TROUBLESHOOTING.md` (known problems and fixes) |
+| `windows/` | Source code of the OpenCapsule Backup app for Windows (C#, .NET 8), the recovery program, and the build and installer scripts (`tools/`, `installer/`) |
+| `tools/` | Three small Python tools for the install, no extra packages: `acp_tool.py` (switches on the login on the original firmware), `nvram_tool.py` (makes the network-boot setting, works on files only), `tftp_tool.py` (hands the RAM image to the box) |
+| `docs/` | `GETTING_STARTED.md` (new to this? start here), `BUILD.md` (building the firmware), `FLASHING.md` (installing it by hand), `SETUP.md` (using the box and the apps), `TROUBLESHOOTING.md` (known problems and fixes) |
 
 ## Start here
 
-1. Read the disclaimer above, then `docs/BUILD.md` and `docs/FLASHING.md` completely, before touching the box.
-2. Build the firmware with your own signing key: `docs/BUILD.md`.
-3. Install it by hand, step by step: `docs/FLASHING.md`. Back up your own flash first.
-4. Set up the box and your computers: `docs/SETUP.md`. If something goes wrong: `docs/TROUBLESHOOTING.md`.
+1. New to building firmware? Read `docs/GETTING_STARTED.md` first: it explains the words and sets up your PC.
+2. Read the disclaimer above, then `docs/BUILD.md` and `docs/FLASHING.md` completely, before touching the box.
+3. Build the firmware with your own signing key: `docs/BUILD.md`.
+4. Install it by hand, step by step: `docs/FLASHING.md`. Back up your own flash first.
+5. Set up the box and your computers: `docs/SETUP.md`. If something goes wrong: `docs/TROUBLESHOOTING.md`.
 
 ## Windows app download
 

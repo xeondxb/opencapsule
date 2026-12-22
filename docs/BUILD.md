@@ -18,6 +18,10 @@ removes unused packages to stay below it; if you add packages, check the size (s
 
 ## 1. What you need
 
+New to this? [The getting-started guide](GETTING_STARTED.md) explains the words and sets up the PC step by step
+(WSL 2, Docker, Git, getting the project). All commands on this page are typed in a Linux terminal (on Windows:
+the Ubuntu window), in the project folder.
+
 - A Linux PC, or Windows 10/11 with **WSL 2**, and **Docker**.
 - About **8 GB RAM** for Docker, **60 GB** free disk space and a few hours for the first build (later builds
   take minutes to an hour).
@@ -65,18 +69,22 @@ cd /build
 git clone --branch openwrt-25.12 https://git.openwrt.org/openwrt/openwrt.git openwrt
 cd openwrt
 git checkout 6f0284357a3d4e0ae8eb71aeb0dcd9e362ed66ef
-cp feeds.conf.default feeds.conf
 ```
 
-Edit `feeds.conf` and add the feed commit after each feed address with `^`, for example:
+Pin the package feeds to the commits from step 2. OpenWrt's `feeds.conf.default` ends each address with the
+branch (`;openwrt-25.12`); the pinned file uses `^commit` in its place. Copy this whole block; it writes the file:
 
 ```
+cat > feeds.conf <<'EOF'
 src-git packages https://git.openwrt.org/feed/packages.git^e3f8990d8a89b99b74ec5e2d02b7c4ea7cf6a9bd
 src-git luci https://git.openwrt.org/project/luci.git^4574ce50db23612dffab7edd4ea2c3ac4bdc72c6
+src-git routing https://git.openwrt.org/feed/routing.git^bfe1c696846e6c5bf69df97d155f639879cf9729
+src-git telephony https://git.openwrt.org/feed/telephony.git^c58ec5a6703966dcccb53d0919698c8aba3a9ef5
+src-git video https://github.com/openwrt/video.git^094bf58da6682f895255a35a84349a79dab4bf95
+EOF
 ```
 
-Do the same for `routing`, `telephony` and `video` with the commits from step 2. Keep the addresses that
-`feeds.conf.default` lists; only add the `^commit`. Then:
+Then:
 
 ```
 ./scripts/feeds update -a
@@ -120,14 +128,29 @@ repository (the `/project` mount is read-only):
 firmware/files/etc/opencapsule/keys/<fingerprint>      <- contents of my-release.pub
 ```
 
+Type `exit` to leave the container. Then, back in the project folder, these commands do it for you. The third
+one also saves a copy of the private key in your Linux home folder:
+
+```
+FP=$(docker run --rm -v tc-openwrt-build:/build tc-openwrt-builder /build/openwrt/staging_dir/host/bin/usign -F -p /build/keys/my-release.pub)
+docker run --rm -v tc-openwrt-build:/build tc-openwrt-builder cat /build/keys/my-release.pub > firmware/files/etc/opencapsule/keys/$FP
+docker run --rm -v tc-openwrt-build:/build tc-openwrt-builder cat /build/keys/my-release.key > ~/my-release.key
+chmod 600 ~/my-release.key
+ls firmware/files/etc/opencapsule/keys/
+```
+
+`ls` must show `README` and one file named like `1a2b3c4d5e6f7a8b`. The project's `.gitignore` keeps keys out
+of git. Copy `~/my-release.key` to a USB stick as well.
+
 Keep `my-release.key` (the private key) safe and **never** put it into the repository or an image. Without it
 you cannot sign updates for your box.
 
 ## 7. Build
 
-Leave the container (`exit`) and start the build with the recipe:
+Start the build with the recipe (from the project folder, outside the container):
 
 ```
+mkdir -p out && chmod 777 out
 docker run --rm -v tc-openwrt-build:/build -v "$PWD/firmware:/project:ro" -v "$PWD/out:/out" \
     -e A1470_FLASH_RW=1 tc-openwrt-builder bash /project/build/build_in_docker.sh
 ```
@@ -162,7 +185,8 @@ CHECK no Apple product names: yes
 make rc=0
 ```
 
-The images are written to `out/`.
+The images are written to `out/`. (The container works as its own user, so `chmod 777 out` lets it write
+there. The files it makes belong to that user: to delete them later, use `sudo rm`.)
 
 ## 8. Check the images
 

@@ -53,14 +53,19 @@ Notes on the text:
 ### PC software (any operating system)
 
 1. An SSH client (for example OpenSSH, which comes with Windows 10/11, macOS and Linux).
-2. A TFTP server that serves one file read-only (for example Tftpd64 on Windows).
+2. A TFTP server that serves one file read-only: the project's `tools/tftp_tool.py` (any operating system), or
+   for example Tftpd64 on Windows.
 3. A DHCP server for the cable, **or** fixed addresses only (see step 2).
 4. A SHA-256 tool: `sha256sum` (Linux, Git Bash), `shasum -a 256` (macOS), or `Get-FileHash -Algorithm SHA256`
    / `certutil -hashfile <file> SHA256` (Windows).
 5. A way to compare two binary files: `cmp` (Linux, macOS, Git Bash) or `fc /b` (Windows cmd).
 6. `dd` on the PC (Linux, macOS, Git Bash) to cut parts out of a dump.
-7. A tool that speaks Apple's AirPort setup protocol (ACP, TCP port 5009). See step 3.
-8. A tool to edit one variable in a Broadcom CFE NVRAM block. See step 5 and Appendix B.
+7. A tool that speaks Apple's AirPort setup protocol (ACP, TCP port 5009): the project's `tools/acp_tool.py`.
+   See step 3.
+8. A tool to change one variable in a Broadcom CFE NVRAM block: the project's `tools/nvram_tool.py`. See step 5
+   and Appendix B.
+9. **Python 3.8 or newer** for the three tools (they need nothing else). On Windows the command is `py` instead
+   of `python3`. New to all this? Read [the getting-started guide](GETTING_STARTED.md) first.
 
 > **Windows users:** do the commands that save binary output (`ssh ... > file.bin`) in **cmd.exe** or
 > **Git Bash**, not in Windows PowerShell 5. PowerShell 5's `>` turns binary data into text and corrupts
@@ -143,9 +148,29 @@ protocol (ACP).
 
 ### 3.3 What to set over ACP
 
-You need a third-party tool that speaks ACP (TCP port 5009). An open-source implementation of the protocol
-exists (airpyrt-tools, MIT licence). This guide cannot give a tool's command syntax: (not documented yet).
-Use your tool's own documentation. The settings are:
+The project's `tools/acp_tool.py` does this. Run the commands on the PC, in the project folder, within the
+5-minute setup window from 3.2. `10.0.1.1` is the box's address (use its DHCP address if it has one).
+
+1. **Check** that the setup window is open (read only):
+   ```
+   python3 tools/acp_tool.py --host 10.0.1.1 --setup-window probe
+   ```
+   It prints the box's name and firmware version. If it fails with "connection reset" right after the reset
+   press, try again for up to 3 minutes. If it says "wrong password?", the window is closed: press the reset
+   button again (3.2).
+2. **Set your admin password** (asked twice, 8 to 32 plain characters). The tool restarts the box with it:
+   ```
+   python3 tools/acp_tool.py --host 10.0.1.1 --setup-window --yes set-password
+   ```
+3. Wait about 2 minutes. **Switch on the maintenance login** (asks for the new password):
+   ```
+   python3 tools/acp_tool.py --host 10.0.1.1 get dbug
+   python3 tools/acp_tool.py --host 10.0.1.1 --yes enable-ssh
+   ```
+   If `get dbug` already prints `0x3000`, the login is on and you can skip `enable-ssh`. The box restarts
+   again; SSH answers about 2 minutes later.
+
+Any other ACP tool works too (for example airpyrt-tools, MIT licence). What the commands above set:
 
 | Order | Property | Value | Sign in with | Effect |
 |---|---|---|---|---|
@@ -173,8 +198,21 @@ Notes:
    ```
    PATH=/sbin:/usr/sbin:/bin:/usr/bin; export PATH
    ```
-4. SSH client options the original firmware's SSH server may need (old key exchange or host key types):
-   (not documented yet).
+4. The original firmware's SSH server only offers old key types, which new SSH clients switch off. If `ssh`
+   says "no matching host key type found" or "no matching key exchange method found", add these options
+   (they only apply to this command):
+   ```
+   ssh -o HostKeyAlgorithms=+ssh-rsa -o PubkeyAcceptedAlgorithms=+ssh-rsa -o KexAlgorithms=+diffie-hellman-group14-sha1 root@10.0.1.1
+   ```
+   Use the same options in every `ssh` command of steps 3 to 5 if your client needs them. To save typing,
+   you can put them in your SSH settings file (`~/.ssh/config`) for this address only:
+   ```
+   Host 10.0.1.1
+       HostKeyAlgorithms +ssh-rsa
+       PubkeyAcceptedAlgorithms +ssh-rsa
+       KexAlgorithms +diffie-hellman-group14-sha1
+   ```
+   Remove these lines after the install: OpenCapsule itself uses modern keys.
 
 ### 3.5 Check that it is an A1470 tower
 
@@ -277,10 +315,21 @@ If your NVRAM already holds exactly this value, skip to step 6.
    dd if=rflash4c.read1.bin of=nvram_orig.bin bs=65536 skip=8 count=1
    ```
    The result is exactly 65,536 bytes and starts with the ASCII text `FLSH`.
-2. With an NVRAM block tool, make `nvram_new.bin` from `nvram_orig.bin` with **only** `boot_config` changed to
-   the value in 5.1. The rules the block must follow are in **Appendix B**. If you have no tool that follows
-   them exactly, **stop here**.
-3. Check `nvram_new.bin` before you go on:
+2. Check the original block:
+   ```
+   python3 tools/nvram_tool.py check nvram_orig.bin
+   ```
+   It must say `checksum OK` and list `boot_config` (normally `airboot auto`). Values that identify your unit
+   are hidden in the output. If it says the network-boot value is already there, skip to step 6.
+3. Make the new block, with **only** `boot_config` changed to the value in 5.1 (the tool follows the rules in
+   **Appendix B** and checks its own result):
+   ```
+   python3 tools/nvram_tool.py set-boot nvram_orig.bin nvram_new.bin
+   python3 tools/nvram_tool.py compare nvram_orig.bin nvram_new.bin
+   ```
+   `compare` must end with "only boot_config differs". If you use another tool, it must follow Appendix B
+   exactly; if not, **stop here**.
+4. What `compare` checks, and what you can check by hand:
    - exactly 65,536 bytes;
    - starts with `FLSH`; its CRC-8 is valid;
    - same variables, **same order**, all values identical to `nvram_orig.bin` except `boot_config`;
@@ -321,7 +370,14 @@ setting). The write device is **`/dev/rflash4.raw`** (the erase works only on th
    ```
 7. **Read back twice** (from the PC, as in item 2, into `back1.bin` and `back2.bin`). Each must equal:
    the first 8 sectors of your dump + `nvram_new.bin` + sector 9 of your dump. In other words: sectors 0-7 and
-   9 unchanged, sector 8 = `nvram_new.bin`.
+   9 unchanged, sector 8 = `nvram_new.bin`. On the PC, build that expected file and compare:
+   ```
+   dd if=rflash4c.read1.bin of=expected.bin bs=65536 count=8
+   cat nvram_new.bin >> expected.bin
+   dd if=rflash4c.read1.bin bs=65536 skip=9 count=1 2>/dev/null >> expected.bin
+   cmp back1.bin expected.bin && cmp back2.bin expected.bin && echo "sector 8 written correctly"
+   ```
+   (On Windows, run this in Git Bash.) It must print "sector 8 written correctly".
 8. If only sector 8 differs from what you expect: **keep the power on**, erase sector 8 again and write the
    **original** sector back from the emergency copy:
    ```
@@ -551,10 +607,16 @@ Do the whole read-back **twice**. Both rounds must match.
 
 ### 8.4 Disk setup (erases the internal disk)
 
-1. In the web admin, open the **Disks** page and run the **disk wizard**.
-2. It shows the disk model and size. **Everything on the disk is deleted.** There is no backup of it.
-3. The wizard erases and sets up the disk as the backup disk. In the tested run it took about 1 minute for a
-   2 TB disk. Which wizard options to choose: (not documented yet).
+1. In the web admin, open the **Disks** page. Under the internal disk, click **Set up this disk…** (on a disk
+   that was used before: **Erase and set up…**).
+2. The wizard shows the disk model and size. **Everything on the disk is deleted.** There is no backup of it.
+3. Leave **"Use 2 GB of the disk as extra memory (recommended)"** ticked. The box has little memory of its own,
+   and large backups need it.
+4. To confirm, type the drive name the wizard shows, then click **Erase and set up**. Leave the box switched on;
+   the page shows "Step … of …" and updates by itself. In the tested run it took about 1 minute for a 2 TB disk.
+5. When the window says **Done**, click **Close**. The Disks page then shows **"The backup disk is ready"**. (In
+   Advanced mode the wizard also offers the size of the system area; keep the 32 GB it suggests.) If the wizard warns about an SMR disk, the disk works but can be
+   slow when large backups are rewritten (see [the troubleshooting guide](TROUBLESHOOTING.md)).
 
 ### 8.5 Next steps
 

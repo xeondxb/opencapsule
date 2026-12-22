@@ -54,12 +54,35 @@ Every computer gets its **own backup user**: that keeps backups apart and lets y
 ## 6. Windows (OpenCapsule Backup app)
 
 **Install**
-1. Download the installer from **Releases** (or build the app from `windows/` with the .NET 8 SDK). Check its SHA-256 checksum (PowerShell:
-   `Get-FileHash .\OpenCapsuleBackupSetup-x.y.z.exe`).
-2. Run the installer. The .exe is not code-signed, so Windows SmartScreen shows **"Windows protected your PC"**:
-   click **More info → Run anyway** only when the checksum matched. The full source is in `windows/`: review it,
-   or build it yourself. Use at your own risk.
+1. Download the installer `OpenCapsuleBackupSetup-x.y.z.exe` from the project page (opensource.amir.ws/opencapsule)
+   or the GitHub **Releases**, or build it yourself (below). Check its SHA-256 checksum against the one shown on the
+   download page. In PowerShell:
+   ```
+   Get-FileHash .\OpenCapsuleBackupSetup-x.y.z.exe
+   ```
+2. Run the installer. **The .exe is not code-signed** (a signing certificate costs money every year, and this is a
+   free hobby project), so Windows SmartScreen shows **"Windows protected your PC"**. Click **More info → Run
+   anyway** only when the checksum matched. The full source is in `windows/`: review it, or build it yourself.
+   Use at your own risk.
 3. A new version installs over the old one; settings and backups are kept.
+
+**Build the app yourself (optional)**
+
+On a Windows 10/11 PC (64-bit):
+1. Install the **.NET 8 SDK** (dotnet.microsoft.com), **Inno Setup 6** (jrsoftware.org) and **Git for Windows**
+   (git-scm.com).
+2. Get the project with `git clone <repository address>`, then open **PowerShell** in the project's `windows` folder.
+3. Download restic, the backup engine the app uses (BSD-2-Clause licence). The script checks the download against
+   the official checksums published with restic:
+   ```
+   powershell -ExecutionPolicy Bypass -File tools\fetch_restic.ps1
+   ```
+4. Build the programs and the installer:
+   ```
+   powershell -ExecutionPolicy Bypass -File tools\build.ps1
+   ```
+   It ends with the installer's name, size and SHA-256. The installer is in `windows\out\`.
+5. Install it as in the steps above. Your own build is not signed either, so SmartScreen warns the same way.
 
 **First setup** (opens by itself after the install)
 1. **Your box:** the app finds it on the network; otherwise type its address.

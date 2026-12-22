@@ -16,3 +16,6 @@ analysis/
 .vs/
 firmware/files/etc/opencapsule/keys/*
 !firmware/files/etc/opencapsule/keys/README
+
+# Windows app: restic is downloaded by windows/tools/fetch_restic.ps1, never committed
+windows/third_party/
