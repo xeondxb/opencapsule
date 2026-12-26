@@ -1,5 +1,5 @@
 #!/bin/sh
-# Phase 2 (build 11a): disk settings, disk sleep (replaces hd-idle), log sizes.
+# disk settings, disk sleep (replaces hd-idle), log sizes.
 uci -q get opencapsule.disk >/dev/null || uci set opencapsule.disk=disk
 uci -q get opencapsule.disk.swap >/dev/null || uci set opencapsule.disk.swap='1'
 uci -q get opencapsule.disk.sleep_min >/dev/null || uci set opencapsule.disk.sleep_min='30'

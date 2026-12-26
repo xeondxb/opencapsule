@@ -4,7 +4,7 @@
 'require ui';
 'require dom';
 
-/* Logs (Phase 2). Key events live on the flash and survive anything; today's log is in memory;
+/* Logs. Key events live on the flash and survive anything; today's log is in memory;
    older logs are copied to the disk's system area while the disk is awake (it is never woken for
    that). Every log can be downloaded as a text file. */
 var callEvents = rpc.declare({ object: 'oc-log', method: 'events' });

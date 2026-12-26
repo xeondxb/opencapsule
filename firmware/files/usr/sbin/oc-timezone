@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule: set the box's time zone (scans were filed by UTC date).
+# OpenCapsule: set the box's time zone.
 #   oc-timezone ZONE        IANA name, e.g. Asia/Karachi; must be in LuCI's zone table
 #   oc-timezone show        current zone name
 # Writes system.zonename + system.timezone (POSIX rule), applies it (/etc/TZ) and restarts cron, so

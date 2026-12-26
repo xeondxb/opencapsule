@@ -1,4 +1,4 @@
-// rpcd backend for the OpenCapsule "Disks" page (Phase 2): disk detection, the backup-disk
+// rpcd backend for the OpenCapsule "Disks" page: disk detection, the backup-disk
 // wizard and USB formatting. ubus object "oc-disk". All erasing is done by /usr/sbin/oc-disk,
 // which checks everything again (disk id, typed drive name, nothing in use, kind of disk).
 'use strict';
@@ -54,7 +54,7 @@ function disks() {
 				e.layout = ('ocsys' in labels) ? 'full' : 'old';
 			} else if (!length(e.parts) && !whole) e.kind = 'blank';
 			else e.kind = 'foreign';
-			// WD Red without "Plus"/"Pro" (EFAX) is SMR: slow for large rewrites (roadmap Phase 2, item 2)
+			// WD Red without "Plus"/"Pro" (EFAX) is SMR: slow for large rewrites
 			e.smr = !!match(e.name, /WD[0-9]+EFAX/);
 		} else {
 			e.kind = (('tcdata' in labels) || ('ocsys' in labels)) ? 'backup-layout' : 'usb';

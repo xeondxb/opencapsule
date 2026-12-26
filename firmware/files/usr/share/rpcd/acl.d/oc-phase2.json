@@ -1,6 +1,6 @@
 {
 	"oc-disks": {
-		"description": "OpenCapsule Disks and Logs pages (Phase 2): disk wizard, USB format, logs",
+		"description": "OpenCapsule Disks and Logs pages: disk wizard, USB format, logs",
 		"read": {
 			"ubus": { "oc-disk": [ "list", "job" ], "oc-log": [ "events", "today", "files" ] },
 			"cgi-io": [ "download" ],

@@ -3,10 +3,10 @@
 # network: network, DHCP and firewall settings back to the first-boot defaults kept in
 #          /etc/opencapsule/defaults (all ports on, DHCP from the router, fallback address).
 # setup:   network as above, plus admin (root) password cleared, SSH keys removed (the RAM-test
-#          bench key is kept), and every backup user's Samba password removed. The backup
+#          key is kept), and every backup user's Samba password removed. The backup
 #          data and the users' folders are kept; the owner re-creates the users.
 #          the long reset removes EVERY stored secret. Secrets today:
-#          admin password (/etc/shadow), SSH keys, backup users' Samba passwords, web
+#          admin password (/etc/shadow), SSH keys, backup and Scans users' Samba passwords, web
 #          certificate keys (uploaded and own). Every new feature that stores a secret
 #          (email, scanner login, cloud copy, ...) must be added here and to the reset test.
 D=/etc/opencapsule/defaults
@@ -28,8 +28,15 @@ setup)
 		cat /tmp/.oc-keys > /etc/dropbear/authorized_keys; rm -f /tmp/.oc-keys
 	fi
 	rm -f /etc/a1470/ssh-keys-only
-	for u in $(/usr/sbin/a1470-tmuser list 2>/dev/null); do smbpasswd -x "$u" >/dev/null 2>&1; done
-	# every stored secret of every feature : scanner password (Scans folder)
+	for u in $(/usr/sbin/a1470-tmuser list 2>/dev/null) $(/usr/sbin/a1470-tmuser list-scans 2>/dev/null); do smbpasswd -x "$u" >/dev/null 2>&1; done
+	# "One computer" users forget their computer (hardware address, address, name); the users,
+	# their type, access mode, notes and disabled state stay (the owner sets new passwords with Edit)
+	for s in $(uci -q -X show opencapsule | sed -n 's/^opencapsule\.\([^.=]*\)=user$/\1/p'); do
+		for o in lock_key lock_ip lock_name lock_time; do uci -q delete opencapsule.$s.$o; done
+	done
+	uci -q commit opencapsule
+	rm -rf /tmp/oc-refused /tmp/oc-sess /tmp/oc-live-prev.json
+	# every stored secret of every feature (reset rule): scanner password (Scans folder)
 	/usr/sbin/oc-scans wipe >/dev/null 2>&1
 	/usr/sbin/oc-copy wipe >/dev/null 2>&1   # second copy: SSH key, accepted host keys
 	rm -f /etc/oc/secrets/totp /etc/oc/secrets/totp.*   # two-factor secret, recovery codes

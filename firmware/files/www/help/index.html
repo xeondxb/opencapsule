@@ -112,6 +112,7 @@ nav ul { padding-left: 1.1rem; }
 
 <h2 id="privacy">Your data and a reset</h2>
 <p>The box never looks inside your backups and never asks for your Mac's password. A reset never erases or unlocks backups. Someone with the box in their hands could still take the disk out, so switch on Time Machine's own encryption on each Mac: then a stolen box or disk gives away the hardware, not your files.</p>
+<p><strong>Public folder.</strong> The network folder <code>Public</code> holds the OpenCapsule Backup app for Windows, so a computer on your network can copy and install it; any backup user can open it, nobody can change it from a computer. The app is too big for the box's chip, so after a start the box downloads it once over HTTPS from the project page and keeps it only if its size and SHA-256 checksum match the list in the firmware. That download is the only connection the box makes to the project page; it sends nothing about you or your backups.</p>
 <p>This box runs OpenCapsule, built on OpenWrt. It is not an Apple product.</p>
 
 <h2 id="wifi">Wi-Fi</h2>
@@ -123,7 +124,7 @@ nav ul { padding-left: 1.1rem; }
 
 <h2 id="about">About OpenCapsule</h2>
 <p>OpenCapsule, by Muhammad Amir.</p>
-<p>Project page: <a href="https://opensource.amir.ws/opencapsule" rel="noopener noreferrer">opensource.amir.ws/opencapsule</a> (opens only if you click it; the box itself makes no connection to it).</p>
+<p>Project page: <a href="https://opensource.amir.ws/opencapsule" rel="noopener noreferrer">opensource.amir.ws/opencapsule</a> (opens only if you click it). The box itself connects to it for one thing only: to download the OpenCapsule Backup app for Windows into the Public folder (see Your data and a reset).</p>
 <p>Version: <span id="oc-version">shown on the Help page in the web admin</span></p>
 </main>
 </body>

@@ -21,7 +21,7 @@
 	{% if (setup): %}
 	<p>{{ _('This box has no admin password yet. Nothing can be changed until you set one: every admin page stays closed, from any computer.') }}</p>
 	{% endif %}
-	{# short notice on sign-in and first setup (roadmap): key points bold, soft red #}
+	{# short notice on sign-in and first setup: key points bold, soft red #}
 	<div class="oc-notice-box" role="note">
 		<strong>{{ _('No warranty, no guarantee. Use at your own risk.') }}</strong>
 		<strong>{{ _('Wi-Fi is not supported: connect by cable.') }}</strong>

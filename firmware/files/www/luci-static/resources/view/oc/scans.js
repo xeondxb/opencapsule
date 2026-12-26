@@ -4,7 +4,7 @@
 'require ui';
 'require dom';
 
-/* Scans (Phase 3 item 6, normal mode): scans from the office printer, sorted by date
+/* Scans: scans from the office printer, sorted by date
    (Scans/YYYY/MM Month/DD/). List, preview (PDF and pictures), download, delete with confirmation.
    Setup: the printer's address and the password the printer uses (user "scanner"). Backup users can also
    read the scans from a Mac or PC in the "Scans" share. */
@@ -12,6 +12,7 @@ var callStatus = rpc.declare({ object: 'oc-scans', method: 'status' });
 var callList = rpc.declare({ object: 'oc-scans', method: 'list' });
 var callSetup = rpc.declare({ object: 'oc-scans', method: 'setup', params: [ 'printer', 'password' ] });
 var callOff = rpc.declare({ object: 'oc-scans', method: 'off' });
+var callSmb2 = rpc.declare({ object: 'oc-scans', method: 'smb2', params: [ 'on' ] });
 var callDelete = rpc.declare({ object: 'oc-scans', method: 'delete', params: [ 'path' ] });
 var callMail = rpc.declare({ object: 'oc-scans', method: 'mail_status' });
 var callMailSet = rpc.declare({ object: 'oc-scans', method: 'mail_set', params: [ 'enabled', 'to', 'from', 'server', 'port', 'user', 'password' ] });
@@ -61,7 +62,16 @@ return view.extend({
 				E('div', { 'class': 'cbi-value-description' }, _('Only this address may save scans. Give the printer a fixed address in your router.')) ]) ]),
 			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title', 'for': 'oc-scanpw' }, _('Scanner password')), E('div', { 'class': 'cbi-value-field' }, [ pw,
 				E('div', { 'class': 'cbi-value-description' }, st.password ? _('Set. Leave empty to keep it.') : _('8 to 64 characters. The printer uses it with the user name "scanner".')) ]) ]),
-			E('dl', { 'class': 'oc-facts' }, [ E('dt', {}, _('In the printer')), E('dd', {}, [ _('Server: '), E('code', {}, location.hostname), _(', folder: '), E('code', {}, 'ScanDrop'), _(', user: '), E('code', {}, 'scanner'), _(', SMB 3') ]) ]),
+			E('dl', { 'class': 'oc-facts' }, [ E('dt', {}, _('In the printer')), E('dd', {}, [ _('Server: '), E('code', {}, location.hostname), _(', folder: '), E('code', {}, 'ScanDrop'), _(', user: '), E('code', {}, 'scanner'), st.smb2 ? _(', SMB 2 or 3') : _(', SMB 3') ]) ]),
+			/* printers from before about 2020 often fail with SMB 3 ("Connecting to server: failed") */
+			E('label', { 'class': 'oc-accept' }, [ E('input', { 'type': 'checkbox', 'checked': st.smb2 ? '' : null, 'change': function(ev) {
+				var on = ev.target.checked; ev.target.disabled = true;
+				return callSmb2(on).then(function(r) {
+					ev.target.disabled = false;
+					if (!r.ok) { ev.target.checked = !on; ui.addNotification(null, E('p', r.message), 'danger'); return; }
+					ui.addNotification(null, E('p', on ? _('Older printers may now connect with SMB 2.') : _('Only SMB 3 is allowed again.')), 'info'); }); } }),
+				' ', _('Allow older printers (SMB 2)') ]),
+			E('div', { 'class': 'cbi-value-description' }, _('Tick this if the printer\'s test stops at "Connecting to server". It applies to the whole box: computers may then also use SMB 2. SMB 1 is never allowed.')),
 			msg,
 			E('div', { 'class': 'oc-actions' }, [
 				E('button', { 'class': 'btn cbi-button-apply', 'click': ui.createHandlerFn(this, save) }, st.enabled ? _('Save printer settings') : _('Switch the Scans folder on')),
@@ -131,21 +141,24 @@ return view.extend({
 			E('label', { 'class': 'oc-accept' }, [ mon, ' ', _('E-mail each new scan') ]),
 			row('to', _('Send to')), row('from', _('Send from (the account\'s address)')), row('server', _('Mail server'), _('Gmail: smtp.gmail.com, Outlook.com: smtp-mail.outlook.com')), row('port', _('Port')),
 			row('user', _('User name')), row('pw', _('Password'), m.password ? _('Set. Leave empty to keep it.') : _('An app password from your mail provider.')),
+			/* a failed e-mail was only in the log; the newest line is shown here when it is an error */
+			(function() { var last = (m.log || '').split('|').filter(String).pop() || '';
+				return /FAILED|will retry/.test(last) ? E('p', { 'class': 'alert-message warning' }, _('Last e-mail failed: %s').format(last)) : ''; })(),
 			m.log ? E('pre', { 'class': 'oc-log' }, m.log.split('|').filter(String).reverse().join('\n')) : '',
 			E('div', { 'class': 'oc-actions' }, [
 				E('button', { 'class': 'btn cbi-button-apply', 'click': ui.createHandlerFn(this, saveMail) }, _('Save e-mail settings')),
 				E('button', { 'class': 'btn', 'click': ui.createHandlerFn(this, function() { return saveMail().then(function(r) { if (r.ok) return callMailTest().then(function(t) {
 					ui.addNotification(null, E('p', t.ok ? _('Test message sent.') : _('Test failed: %s').format(t.message)), t.ok ? 'info' : 'danger'); }); }); }) }, _('Save and send a test message')) ]) ]) : '';
-		/* the Scans folder from a computer (roadmap 2026-12-20): every backup user can open it, ticked users can change it */
+		/* the Scans folder from a computer: every backup user can open it, ticked users can change it */
 		var allowed = (st.users || '').split(' ').filter(String), names = (st.backup_users || '').split(' ').filter(String), ticks = {};
 		var share = st.enabled ? E('section', { 'class': 'oc-card' }, [
 			E('h3', {}, _('Open scans from your computers')),
 			E('p', {}, [ _('The Scans folder is also a network folder. On a Mac: Finder, Go, Connect to Server, '), E('code', {}, 'smb://' + location.hostname + '/Scans'),
-				_('. On Windows: File Explorer, Map network drive, '), E('code', {}, '\\\\' + location.hostname + '\\Scans'), _('. Sign in with a backup user. Every backup user can open the scans; the users ticked here can also move, rename and delete them.') ]),
+				_('. On Windows: File Explorer, Map network drive, '), E('code', {}, '\\\\' + location.hostname + '\\Scans'), _('. Sign in with a backup user or a Scans only user (Backups page), not with "scanner": that user only works from the printer. If Windows keeps refusing, open ') , E('code', {}, '\\\\OpenCapsule\\Scans'), _(' instead. Every one of them can open the scans; the users ticked here can also move, rename and delete them.') ]),
 			names.length ? E('div', {}, names.map(function(n) {
 				ticks[n] = E('input', { 'type': 'checkbox', 'checked': allowed.indexOf(n) >= 0 ? '' : null });
 				return E('label', { 'class': 'oc-accept' }, [ ticks[n], ' ', _('%s may change scans').format(n) ]); }))
-				: E('p', { 'class': 'oc-empty' }, _('No backup users yet: add one on the Backups page.')),
+				: E('p', { 'class': 'oc-empty' }, _('No users yet: add a backup user or a Scans only user on the Backups page.')),
 			names.length ? E('div', { 'class': 'oc-actions' }, E('button', { 'class': 'btn cbi-button-apply', 'click': ui.createHandlerFn(this, function() {
 				return callUsers(names.filter(function(n) { return ticks[n].checked; }).join(' ')).then(function(r) { note(r, _('Saved.')); });
 			}) }, _('Save who may change scans'))) : '' ]) : '';

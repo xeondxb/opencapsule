@@ -1,0 +1,24 @@
+#!/bin/sh
+# OpenCapsule user management and live activity.
+# Runs on first boot, also after an update with settings kept.
+# 1. Group for "Scans only" users (opens the Scans folder, no backup space).
+grep -q '^ocscans:' /etc/group || echo "ocscans:x:$(awk -F: 'BEGIN{g=1001} {u[$3]=1} END{while(u[g])g++; print g}' /etc/group):" >> /etc/group
+# 2. Samba connect hook (sessions, disabled users, "One computer"): an update with settings kept can
+#    bring back an older smb.conf.template without it; add the two lines before the first include.
+T=/etc/samba/smb.conf.template
+if [ -f $T ] && ! grep -q oc-smbconnect $T; then
+	awk '!d && /^[ \t]*include = \/etc\/samba\/oc-(tmlimit|shares)\.conf/ {
+		print "\troot preexec = /usr/sbin/oc-smbconnect \"%U\" \"%I\" \"%m\" \"%S\" \"%a\""
+		print "\troot preexec close = yes"; d=1 } { print }' $T > $T.oc-new
+	if grep -q oc-smbconnect $T.oc-new; then cat $T.oc-new > $T; fi
+	rm -f $T.oc-new
+fi
+# 3. Older printers: a template changed by hand to SMB 2 becomes the setting "Allow older
+#    printers (SMB 2)", so the printer keeps working after the update.
+if [ -z "$(uci -q get opencapsule.scans.smb2)" ] && grep -q '^[[:space:]]*server min protocol = SMB2' $T 2>/dev/null; then
+	uci -q get opencapsule.scans >/dev/null || uci set opencapsule.scans=scans
+	uci set opencapsule.scans.smb2=1; uci commit opencapsule
+fi
+# 4. Scans share: the kept share file only allowed backup users; rewrite it (no Samba reload here)
+/usr/sbin/oc-scans conf >/dev/null 2>&1
+exit 0

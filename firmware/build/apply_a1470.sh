@@ -32,8 +32,8 @@ awk -v f=/project/device-a1470.mk '/^\$\(eval \$\(call BuildImage\)\)/{while((ge
 # 2b. low-memory start stub used by Build/a1470-lowmem (path relative to image/)
 install -m 644 /project/a1470-lowmem-stub.S $T/image/a1470-lowmem-stub.S
 
-# 2c. kernel patches (build 10): bcma registers 32 GPIO lines on BCM53018, so the GPIO 23
-#     LED-enable hog and the GPIO 22 reset button work (bench proof 2026-12-19).
+# 2c. kernel patches: bcma registers 32 GPIO lines on BCM53018, so the GPIO 23
+#     LED-enable hog and the GPIO 22 reset button work.
 #     Copy only when changed: a new patch makes OpenWrt rebuild the kernel.
 for p in /project/patches/kernel/*.patch; do
   cmp -s "$p" $T/patches-6.12/$(basename "$p") || install -m 644 "$p" $T/patches-6.12/
@@ -42,7 +42,7 @@ done
 # 3. kernel options not in the bcm53xx config: EMC1413 sensor driver built in
 cfg=$T/config-6.12
 grep -q '^CONFIG_SENSORS_EMC1403=y' $cfg || echo 'CONFIG_SENSORS_EMC1403=y' >> $cfg
-# 3b. (build 10) lockup detectors: a CPU stuck in the kernel panics and the box reboots
+# 3b. lockup detectors: a CPU stuck in the kernel panics and the box reboots
 #     (kernel.panic=10) instead of hanging; the buddy detector needs no NMI (ARM32 has none).
 #     ATA_FORCE: libata's "force" option (NCQ off for the ASMedia controller, /etc/modules.conf)
 for o in LOCKUP_DETECTOR SOFTLOCKUP_DETECTOR BOOTPARAM_SOFTLOCKUP_PANIC HARDLOCKUP_DETECTOR \
@@ -83,7 +83,7 @@ TCB=$(ls -d $OW/staging_dir/toolchain-arm_cortex-a9_*/bin | head -1)
 $TCB/arm-openwrt-linux-muslgnueabi-gcc -Os -Wall -Wextra -o $OW/files/usr/sbin/a1470-smart /project/src/a1470-smart.c
 $TCB/arm-openwrt-linux-muslgnueabi-strip $OW/files/usr/sbin/a1470-smart
 chmod 755 $OW/files/usr/sbin/a1470-smart
-# (Phase 2) own partition table writer for the disk wizard (no partition tool fits the image)
+# own partition table writer for the disk wizard (no partition tool fits the image)
 $TCB/arm-openwrt-linux-muslgnueabi-gcc -Os -Wall -Wextra -o $OW/files/usr/sbin/oc-gpt /project/src/oc-gpt.c
 $TCB/arm-openwrt-linux-muslgnueabi-strip $OW/files/usr/sbin/oc-gpt
 chmod 755 $OW/files/usr/sbin/oc-gpt
@@ -91,7 +91,7 @@ echo "files overlay: $(find $OW/files -type f | wc -l) files"
 
 # 5a. CycloneDX SBOM next to the images (security scan)
 grep -q '^CONFIG_JSON_CYCLONEDX_SBOM=y' $OW/.config || echo 'CONFIG_JSON_CYCLONEDX_SBOM=y' >> $OW/.config
-# (build 10b) OpenWrt's own kernel switches override the target config: lockup detectors on,
+# OpenWrt's own kernel switches override the target config: lockup detectors on,
 # hung-task detection off (a disk spinning up is slow, not hung)
 for o in KERNEL_SOFTLOCKUP_DETECTOR KERNEL_HARDLOCKUP_DETECTOR; do
   sed -i "/^CONFIG_$o=/d; /^# CONFIG_$o is not set$/d" $OW/.config; echo "CONFIG_$o=y" >> $OW/.config
@@ -110,7 +110,7 @@ grep -n 'apple,a1470' $PS
 echo "applied:"; grep -n "apple_a1470\|bcm53018-apple" $mk | head -3; grep -n "a1470" $nw; tail -1 $cfg
 
 # 7. Size (CFE loads at most 0xE00000 bytes): samba4-libs lists +libopenssl, but no Samba
-#    binary links libcrypto/libssl (checked with readelf on build 4, 2026-12-18: only the
+#    binary links libcrypto/libssl (checked with readelf on build 4: only the
 #    two OpenSSL libraries themselves reference each other). Drop the dependency (3.8 MB).
 SMK=$OW/feeds/packages/net/samba4/Makefile
 [ -f "$SMK" ] && sed -i '/^\t+libopenssl \\$/d' "$SMK" && ! grep -q '+libopenssl' "$SMK" && echo "samba4: libopenssl dependency removed"
@@ -118,7 +118,7 @@ SMK=$OW/feeds/packages/net/samba4/Makefile
 # 6. (post-build) EMC1403/1413/1414 temperature driver: built as a module by the kernel
 #    config but OpenWrt has no package for it, so copy the matching .ko into the image.
 #    Run this script again after a kernel build, then `make` once more.
-#    WARNING (2026-12-19, build 10f): when the kernel is rebuilt (device tree or kernel config
+#    WARNING: when the kernel is rebuilt (device tree or kernel config
 #    changed), this step finds no .ko and the image ships WITHOUT the board sensor driver. The build
 #    command must check root-*/lib/modules/*/emc1403.ko after make and rerun this script + make.
 KO=$(ls $OW/build_dir/target-*/linux-bcm53xx_generic/linux-*/drivers/hwmon/emc1403.ko 2>/dev/null | head -1 || true)
@@ -129,8 +129,8 @@ if [ -n "$KO" ]; then
   echo "emc1403.ko for $KV added to files/"
 fi
 
-# 8. Security: GnuTLS 3.8.10 (feed) has two critical CVEs fixed in 3.8.13 (scan of build 7,
-#    docs/security_scan_b7.md). Bump to 3.8.14; tarball signature checked 2026-12-18 with
+# 8. Security: GnuTLS 3.8.10 (feed) has two critical CVEs fixed in 3.8.13.
+# Bump to 3.8.14; tarball signature checked with
 #    gnutls.org's release keyring (key A6AB53A01D237A94F9EEC4D0412748A40AFCC2FB, Good signature).
 GMK=$OW/feeds/packages/libs/gnutls/Makefile
 if [ -f "$GMK" ]; then
@@ -151,13 +151,13 @@ fi
 sed -i '/^CONFIG_TARGET_bcm53xx_generic_Generic=y$/d; /^# CONFIG_TARGET_bcm53xx_generic_Generic is not set$/d; /^CONFIG_TARGET_MULTI_PROFILE=y$/d; /^CONFIG_TARGET_bcm53xx_generic_DEVICE_apple_a1470=/d' $OW/.config
 echo 'CONFIG_TARGET_bcm53xx_generic_DEVICE_apple_a1470=y' >> $OW/.config
 
-# 10. OpenSSL is not used by anything in the image (checked with readelf on build 8, 2026-12-18:
+# 10. OpenSSL is not used by anything in the image (checked with readelf on build 8:
 #     no binary links libssl/libcrypto). A stale CONFIG_PACKAGE_libopenssl=y from the tree
 #     switch put it back (+1.3 MB, image over 14 MiB). Keep it off.
 sed -i '/^CONFIG_PACKAGE_libopenssl=y$/d; /^# CONFIG_PACKAGE_libopenssl is not set$/d' $OW/.config
 echo '# CONFIG_PACKAGE_libopenssl is not set' >> $OW/.config
 
-# 11. Build 9 package removals : luci-proto-ppp (via
+# 11. Build 9 package removals: luci-proto-ppp (via
 #     luci-ssl/luci-light, replaced by an explicit LuCI list in device-a1470.mk), kmod-nft-offload and kmod-nf-flow (routing offload; the
 #     box is a switch member, not a router). firewall4 hard-depends on kmod-nft-offload: drop it.
 sed -i 's/ +kmod-nft-offload//' $OW/package/network/config/firewall4/Makefile
@@ -178,7 +178,7 @@ for p in luci-base luci-mod-admin-full luci-theme-bootstrap luci-app-firewall lu
   echo "CONFIG_PACKAGE_$p=y" >> $OW/.config
 done
 
-# 12b. Phase 2 (build 11a): USB formatting (mkfs.fat, mkfs.exfat); hd-idle replaced by oc-diskidle
+# 12b. USB formatting (mkfs.fat, mkfs.exfat); hd-idle replaced by oc-diskidle
 for p in dosfstools exfat-mkfs; do
   sed -i "/^CONFIG_PACKAGE_$p=[ym]$/d; /^# CONFIG_PACKAGE_$p is not set$/d" $OW/.config
   echo "CONFIG_PACKAGE_$p=y" >> $OW/.config
@@ -188,13 +188,13 @@ for p in hd-idle luci-app-hd-idle; do
   echo "# CONFIG_PACKAGE_$p is not set" >> $OW/.config
 done
 
-# 12c. Phase 3 (build 12a): busybox stat (Scans sorter: file size and time), rsync (second copy)
+# 12c. busybox stat (Scans sorter: file size and time), rsync (second copy)
 for o in CONFIG_BUSYBOX_CUSTOM CONFIG_BUSYBOX_CONFIG_STAT CONFIG_BUSYBOX_CONFIG_FEATURE_STAT_FORMAT CONFIG_PACKAGE_rsync; do
   sed -i "/^$o=[ym]$/d; /^# $o is not set$/d" $OW/.config
   echo "$o=y" >> $OW/.config
 done
 
-# 12d. Phase 3 (build 12b): two-factor sign-in. ucode digest module (SHA-1 for TOTP); the LuCI sign-in
+# 12d. two-factor sign-in. ucode digest module (SHA-1 for TOTP); the LuCI sign-in
 #     asks oc-totp after the password is right and drops the new session when the code is wrong.
 for o in CONFIG_PACKAGE_ucode-mod-digest CONFIG_PACKAGE_msmtp CONFIG_PACKAGE_ca-bundle; do
   sed -i "/^$o=[ym]$/d; /^# $o is not set$/d" $OW/.config; echo "$o=y" >> $OW/.config

@@ -3,12 +3,12 @@
  * OpenCapsule box, A1470 hardware (5th generation, 2013), board 820-3403-C.
  * SoC Broadcom BCM53018 (Northstar, BCM5301x family), 256 MiB RAM.
  *
- * Draft 1 (2026-12-17) for goal 1: OpenWrt initramfs from RAM, console 115200,
+ * OpenWrt from RAM or flash, console 115200,
  * wired network. Wi-Fi (2x BCM4360 on PCIe 0/1) intentionally left without a driver.
  *
- * Every value marked GUESS is listed in docs/stage4_build.md section 5.
- * Sources of the known values: backups/2026-12-09/survey/dmesg.txt (NetBSD 7.9.1),
- * the CFE NVRAM block (flash4+0x80000) and the CFE code (analysis/cfe_main.bin).
+ * Values marked GUESS are not proven yet.
+ * Sources of the known values: Apple's own boot log (NetBSD 7.9.1),
+ * the CFE NVRAM block (flash4+0x80000) and the CFE code.
  *
  * SPI flash (MX25L25635F): partitions in a1470-flash-partitions.dtsi. Bootloader, NVRAM,
  * board data and Apple config are always read-only; the OpenWrt partitions are read-only
@@ -24,8 +24,7 @@
  * 0xffff1000), so a disk DMA "into RAM" at 0x0000-0x7FFF lands in those
  * registers instead: the buffer keeps stale data and the registers are
  * overwritten. Kernel 6.12.122 put an ext4 buffer in page 0 and refused to
- * mount a healthy disk. Found 2026-12-18; see docs/stage4_apple_hw_facts.md
- * section 11 and docs/sessions/2026-12-18.md items 20-24.
+ * mount a healthy disk.
  */
 /memreserve/ 0x00000000 0x00008000;
 
@@ -51,13 +50,13 @@
 		/* earlycon prints from the first kernel instructions onwards.
 		 * panic=10: reboot 10 s after a kernel panic, from the first moment of boot.
 		 * NCQ off is not set here: libata is a module, its option lives in /etc/modules.conf
-		 * (docs/build10_ncq_freeze.md). */
+		 */
 		bootargs = "console=ttyS0,115200n8 earlycon root=/dev/mtdblock7 rootfstype=squashfs panic=10";
 		stdout-path = "serial0:115200n8";
 	};
 
 	/*
-	 * Two Cortex-A9 cores (build 7, 2026-12-18). Apple's kernel has bcm53xx_cpu1_powerdown,
+	 * Two Cortex-A9 cores. Apple's kernel has bcm53xx_cpu1_powerdown,
 	 * so CPU1 exists but Apple never used it. CFE starts OpenWrt directly, so CPU1 still
 	 * waits in CFE's loop for the start address at 0xffff0400 (same as bcm4708.dtsi).
 	 */
@@ -84,8 +83,8 @@
 
 	/*
 	 * The SoC's own temperature sensor (brcm,ns-thermal) reads raw 0 = 418 C on this board,
-	 * which made the kernel order an emergency shutdown 0.8 s into boot (build 6,
-	 * 2026-12-18). Its zone is removed and the sensor disabled; the EMC1414 on I2C is the
+	 * which made the kernel order an emergency shutdown 0.8 s into boot.
+	 * Its zone is removed and the sensor disabled; the EMC1414 on I2C is the
 	 * temperature source (a1470-fand: fan, fault light, safe shutdown).
 	 */
 	thermal-zones {
@@ -96,7 +95,7 @@
 	 * 256 MiB ("total memory = 256 MB"). Northstar maps the first 128 MiB at 0x0 and all
 	 * of DRAM at 0x80000000, so the second 128 MiB is 0x88000000 (NetBSD's PCIe inbound
 	 * windows 0x80000000/0x88000000 match). Loaded by CFE at 0x8C000000 the kernel runs
-	 * from 0x88000000 and Linux uses only the upper range (first boot 2026-12-17: 128 MiB).
+	 * from 0x88000000 and Linux uses only the upper range (first boot: 128 MiB).
 	 * Fix: openwrt/a1470-lowmem-stub.S in front of the zImage moves it to 0x02000000
 	 * before it starts, so PHYS_OFFSET = 0 and both banks are used.
 	 */
@@ -132,7 +131,7 @@
 	};
 
 	/*
-	 * Front status LED (docs/stage4_apple_hw_facts.md section 3, PROVEN from Apple's
+	 * Front status LED (PROVEN from Apple's
 	 * ACPd and kernel): amber = CCA GPIO 10, green = CCA GPIO 11, both active low.
 	 * Pins 10/11 are also the PWM2/PWM3 pins, so the PWM pinmux takes pwm0 only.
 	 */
@@ -181,7 +180,7 @@
 };
 
 &uart1 {
-	/* com1 exists (NetBSD com1), purpose unknown; not needed for goal 1 */
+	/* com1 exists (NetBSD com1), purpose unknown; not needed */
 	status = "disabled";
 };
 
@@ -194,14 +193,14 @@
 
 	/*
 	 * No EEPROM node: NetBSD attaches seeprom0 at 0x50 without probing the bus, and
-	 * Linux found nothing at 0x50 on 2026-12-17 (probably not fitted).
+	 * Linux found nothing at 0x50 on (probably not fitted).
 	 */
 
 	/*
 	 * DS1307 real-time clock at 0x68 (dsrtc0). Deliberately NOT described: Apple stores the
 	 * year as years since 1970, Linux's rtc-ds1307 assumes 2000, and the kernel would write
 	 * its convention back (RTC_SYSTOHC) once NTP syncs. /usr/sbin/a1470-rtc reads and writes
-	 * the chip over /dev/i2c-0 in Apple's format (build 8, 2026-12-18).
+	 * the chip over /dev/i2c-0 in Apple's format.
 	 */
 
 	/*
@@ -314,7 +313,7 @@
 /*
  * GMACs. CFE uses et0 (et0phyaddr=30, et0mdcport=0) and Linux uses gmac0 <-> switch
  * port 5. NetBSD uses two controllers (bcmeth1 = port 0, bcmeth0 = port 2 in "2 Gbps
- * mode"); for goal 1 one 1 Gb/s CPU link is enough.
+ * mode"); one 1 Gb/s CPU link is enough.
  */
 &gmac0 {
 	nvmem-cells = <&et0macaddr 0>;
@@ -341,7 +340,7 @@
  * (pin unknown, GUESS: left as CFE set it).
  */
 
-/* SPI flash partitions (docs/stage4_build.md section 9). Read-only unless A1470_FLASH_RW. */
+/* SPI flash partitions. Read-only unless A1470_FLASH_RW. */
 #include "a1470-flash-partitions.dtsi"
 
 /* SoC sensor not usable on this board (see thermal-zones above) */

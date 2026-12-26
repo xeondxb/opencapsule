@@ -8,12 +8,12 @@
    front light beside the box name, the tab bar on phones, and the tab row for stock pages.
    The mode is remembered per browser. Design: docs/design/DESIGN_SUMMARY.md. */
 
-/* Normal-mode pages, in menu order. "scans" is kept for Phase 3 (scans browser): it shows up
+/* Normal-mode pages, in menu order. "scans" is kept for it shows up
    here as soon as its menu entry exists, nothing else to change. */
 var NORMAL = [ 'overview', 'backups', 'scans', 'power', 'help', 'logout' ];
 var TABS = [ 'overview', 'backups', 'scans', 'power', 'help' ];
 var ICONS = { overview: 'home', backups: 'backup', scans: 'scan', power: 'power', help: 'help', logout: 'out',
-	box: 'gear', network: 'net', hardware: 'chip', time: 'clock', certificate: 'lock', disks: 'disk', logs: 'list', copy: 'copy', signin: 'key', firmware: 'update',
+	box: 'gear', network: 'net', hardware: 'chip', time: 'clock', certificate: 'lock', disks: 'disk', logs: 'list', copy: 'copy', signin: 'key', firmware: 'update', sessions: 'net',
 	status: 'list', system: 'gear', services: 'list', vpn: 'net' };
 var SHORT = { power: _('Power'), scans: _('Scans') };   /* phone tab bar: six tabs share the width */
 
@@ -35,6 +35,12 @@ function icon(name) {
 /* The one place that decides what the box says about itself: the rail, the phone top bar
    and the Overview headline all use it, so they always agree with each other and with the
    front light. Returns { state: fine|info|attention|fault|safe, short, headline, detail }. */
+/* a first backup counts as running when the Windows app reports it (status updated in the last 3 minutes)
+   or, for a Mac or Windows' own backup, while the computer has its backup open on the box */
+function firstBackupBusy(b) {
+	return b.kind == 'OpenCapsule Backup for Windows' ? !!b.running : !!b.connected;
+}
+
 function boxState(o) {
 	var h = o.health || {}, d = o.disk || {}, rep = o.backups || {}, att = rep.attention || [];
 	var attTexts = att.map(function(a) { return a.text; });
@@ -90,10 +96,18 @@ function boxState(o) {
 	if (!list.length)
 		return { state: 'info', short: _('Ready for the first computer'), headline: _('No computer backs up to this box yet.'),
 			detail: _('Add a backup user, then choose this box in Time Machine on your Mac.') };
+	/*: say "running" only when a first backup really runs, and name the right tool
+	   (Time Machine only for a Mac; a Windows PC uses the OpenCapsule Backup app or Windows' own backup) */
 	var first = list.filter(function(b) { return !b.last_backup; });
-	if (first.length)
-		return { state: 'info', short: _('First backup running'), headline: _('%s\'s first backup isn\'t finished yet.').format(first[0].computer),
-			detail: _('Keep the computer on and connected until Time Machine finishes. Large first backups can take a day.') };
+	if (first.length) {
+		var busy = first.filter(firstBackupBusy), b = busy.length ? busy[0] : first[0];
+		var tool = b.os !== 'windows' ? _('Time Machine') : b.kind == 'OpenCapsule Backup for Windows' ? _('the OpenCapsule Backup app') : _('Windows backup');
+		if (busy.length)
+			return { state: 'info', short: _('First backup running'), headline: _('%s\'s first backup is running.').format(b.computer),
+				detail: _('Keep the computer on and connected until %s finishes. Large first backups can take a day.').format(tool) };
+		return { state: 'info', short: _('First backup not finished'), headline: _('%s\'s first backup isn\'t finished.').format(b.computer),
+			detail: _('Nothing is backing up right now. It goes on by itself the next time the computer is on, connected and %s runs.').format(tool) };
+	}
 	return { state: 'fine', short: _('Everything is fine'), headline: _('Your backups are safe.'),
 		detail: list.length == 1 ? _('1 computer backs up to this box, and the disk and temperatures are fine.')
 		                         : _('%d computers back up to this box, and the disk and temperatures are fine.').format(list.length) };
@@ -102,6 +116,7 @@ function boxState(o) {
 return baseclass.extend({
 	icon: icon,
 	boxState: boxState,
+	firstBackupBusy: firstBackupBusy,
 
 	__init__: function() {
 		ui.menu.load().then(L.bind(this.render, this));
@@ -161,7 +176,7 @@ return baseclass.extend({
 		return E('a', { 'href': href, 'aria-current': current ? 'page' : null }, [ icon(ICONS[name]), E('span', {}, _(title)) ]);
 	},
 
-	/* Grouped, collapsible menu (roadmap). Single pages stay plain links; groups open and
+	/* Grouped, collapsible menu. Single pages stay plain links; groups open and
 	   close, the open state is remembered in this browser, the group holding the current page is always open.
 	   Normal mode shows fewer items inside the same groups; Advanced shows all, plus OpenWrt's own groups. */
 	renderSide: function() {
@@ -191,7 +206,7 @@ return baseclass.extend({
 			});
 			ul.appendChild(E('li', { 'class': 'oc-group' }, [ btn, sub ]));
 		}
-		var storage = [ 'disks', 'copy' ], system = [ 'network', 'hardware', 'time', 'certificate', 'signin', 'firmware', 'logs' ];
+		var storage = [ 'disks', 'copy' ], system = [ 'network', 'hardware', 'time', 'certificate', 'signin', 'firmware', 'logs', 'sessions' ];
 		Object.keys(box).forEach(function(k) { if (storage.indexOf(k) < 0 && system.indexOf(k) < 0) system.push(k); });   /* new pages land in System */
 		plain('overview'); plain('backups'); plain('scans');
 		group('storage', _('Storage'), 'disk', storage.map(function(k) { return item('box/' + k); }));

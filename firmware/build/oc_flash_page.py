@@ -12,7 +12,7 @@ path = sys.argv[1]
 s = open(path, encoding='utf-8').read()
 OLD_TEXT = "OpenCapsule is an independent hobby project, not affiliated with or endorsed by Apple. Flashing firmware can permanently damage the device; it is provided as is, with no warranty. Keep your own backup of the original firmware and of your data. Tested only on the Time Capsule A1470 (tower)."
 if MARK in s:
-    # already patched by an earlier build: bring the dialog text up to date (full disclaimer, 2026-12-20)
+    # already patched by an earlier build: bring the dialog text up to date (full disclaimer)
     import re
     m = re.search(r"E\('p', \{\}, _\('(OpenCapsule is an independent[^']*)'\)\)", open(__file__, encoding='utf-8').read())
     new_text = m.group(1) if m else None

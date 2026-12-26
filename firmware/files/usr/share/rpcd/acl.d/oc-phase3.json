@@ -1,6 +1,6 @@
 {
 	"oc-scans": {
-		"description": "OpenCapsule Scans page (Phase 3): list, preview, download, delete scans; printer setup",
+		"description": "OpenCapsule Scans page: list, preview, download, delete scans; printer setup",
 		"read": {
 			"ubus": {
 				"oc-scans": [
@@ -26,6 +26,7 @@
 				"oc-scans": [
 					"setup",
 					"off",
+					"smb2",
 					"delete",
 					"mail_set",
 					"mail_test",
@@ -37,7 +38,7 @@
 		}
 	},
 	"oc-copy": {
-		"description": "OpenCapsule Second copy page (Phase 3)",
+		"description": "OpenCapsule Second copy page",
 		"read": {
 			"ubus": {
 				"oc-copy": [
@@ -60,7 +61,7 @@
 		}
 	},
 	"oc-totp": {
-		"description": "OpenCapsule two-factor sign-in settings (Phase 3)",
+		"description": "OpenCapsule two-factor sign-in settings",
 		"read": {
 			"ubus": {
 				"oc-totp": [
@@ -79,7 +80,7 @@
 		}
 	},
 	"oc-firmware": {
-		"description": "OpenCapsule Firmware page (Phase 3): versions, way back, unsigned images",
+		"description": "OpenCapsule Firmware page: versions, way back, unsigned images",
 		"read": {
 			"ubus": {
 				"oc": [

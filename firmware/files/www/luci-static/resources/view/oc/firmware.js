@@ -3,7 +3,7 @@
 'require rpc';
 'require ui';
 
-/* Firmware (Phase 3 item 5, advanced mode): running version, the way back to the version before the
+/* Firmware: running version, the way back to the version before the
    last update, and the switch that allows one image not signed by OpenCapsule (own builds). Installing
    a new version: the "Backup / Flash Firmware" page (signed images only, unless allowed here). */
 var callFw = rpc.declare({ object: 'oc', method: 'firmware' });

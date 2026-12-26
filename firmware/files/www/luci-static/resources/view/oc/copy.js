@@ -5,7 +5,7 @@
 'require poll';
 'require dom';
 
-/* Second copy (Phase 3 item 1, advanced mode): a daily rsync copy of every computer's backups to a USB
+/* Second copy: a daily rsync copy of every computer's backups to a USB
    drive or to another computer over SSH (a NAS, a Linux PC, a Mac with Remote Login). */
 var callStatus = rpc.declare({ object: 'oc-copy', method: 'status' });
 var callSet = rpc.declare({ object: 'oc-copy', method: 'set', params: [ 'enabled', 'target', 'usb_id', 'host', 'port', 'user', 'path', 'hour' ] });

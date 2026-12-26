@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule dashboard data (Phase 3 item 4). Run by cron every 5 minutes.
+# OpenCapsule dashboard data. Run by cron every 5 minutes.
 # One line per run in /tmp/oc-stats.txt (RAM), the last 7 days (2016 lines):
 #   epoch board_max_C disk_C fan_rpm load1x100 mem_avail_kB disk_used_kB disk_total_kB rx_bytes tx_bytes
 # Saved to the disk's system area (/mnt/ocsys/data/stats.txt) only when something else used the disk within

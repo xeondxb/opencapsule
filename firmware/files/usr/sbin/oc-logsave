@@ -4,7 +4,7 @@
 # Never wakes the disk and never keeps it awake: cron runs it every 10 minutes, and it writes only when
 # something else used the disk within the last minute (oc-diskidle idle_min 0, e.g. a backup running),
 # unless called with "force" (safe shutdown, the log page's "Save now"). Writing whenever the disk was
-# merely awake reset the idle timer every 10 minutes, so the disk never slept (sleep test, 2026-12-20). The memory log holds about a
+# merely awake reset the idle timer every 10 minutes, so the disk never slept (sleep test). The memory log holds about a
 # day (logd 1 MB), so lines are only lost when the disk sleeps for longer than that.
 D=/mnt/ocsys/logs; F=$D/system.log; MARK=/tmp/oc-logsave.last; NOW=/tmp/oc-logsave.now
 MAX=20971520

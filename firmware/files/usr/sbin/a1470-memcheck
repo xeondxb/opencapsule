@@ -5,7 +5,7 @@
 // bootloader to SoC registers, so disk DMA into RAM 0x0000-0x7FFF never reaches RAM and
 // overwrites chip registers instead. Our device tree reserves that RAM
 // (/memreserve/ 0x00000000 0x00008000). A system or image without it must never touch a
-// backup disk. See docs/stage4_apple_hw_facts.md section 11.
+// backup disk.
 //
 // a1470-memcheck            check the device tree the running kernel booted with
 // a1470-memcheck <file>     check the (last) device tree found in a file (kernel image)

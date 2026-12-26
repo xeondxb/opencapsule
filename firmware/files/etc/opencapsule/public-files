@@ -1,0 +1,3 @@
+# Files for the Public network folder (/usr/sbin/oc-public). One line per file: NAME SIZE SHA256 URL
+# The box downloads each file over HTTPS and keeps it only if size and SHA-256 match this line.
+OpenCapsuleBackupSetup-0.1.4.exe 95799327 059b691f4a780804d081fd10a6629d8dbca18b0bb1a1692d42c38a76b8bc7a57 https://opensource.amir.ws/files/opencapsule/OpenCapsuleBackupSetup-0.1.4.exe

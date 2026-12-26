@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule Scans folder for the office printer (Phase 3 item 6, build 12a).
+# OpenCapsule Scans folder for the office printer.
 #   oc-scans status                 JSON: enabled, printer, password set, waiting files
 #   oc-scans enable PRINTER_IP      shares on (needs the scanner password first)
 #   oc-scans disable                shares off (files stay)
@@ -8,18 +8,23 @@
 #   oc-scans list                   JSON list of sorted scans, newest first (at most 500)
 #   oc-scans delete RELPATH         one sorted scan (path below /mnt/tcdata/Scans, no "..")
 #   oc-scans wipe                   reset: scanner password removed, shares off, copy to a computer off
-#   oc-scans users "NAME …"         backup users who may also move, rename and delete scans from a computer
+#   oc-scans users "NAME …"         backup or Scans users who may also move, rename and delete scans from a computer
+#   oc-scans conf                   write the share file only (first boot after an update; no Samba reload)
+#   oc-scans smb2 1|0               allow older printers that only speak SMB 2 (whole box: SMB 2.02 or newer;
+#                                   SMB 1 never). uci opencapsule.scans.smb2, written into smb.conf.template
 #   oc-scans push queue FILE|run [force]|test   copy new scans to a computer or NAS over SSH (rsync, box key of
 #                                   the second copy); queue in RAM, retried every 5 minutes while the disk
 #                                   is awake anyway, for 7 days
 # Shares (written to /etc/samba/oc-shares.conf, included at the end of smb.conf):
-#   [Scans]     every backup user (group tmusers) can open scans; the users chosen with "users" can also
-#               change them (roadmap 2026-12-20). All file actions run as the scanner account.
+#   [Scans]     every backup user (group tmusers) and every "Scans only" user (group ocscans)
+#               can open scans; the users chosen with "users" can also change them.
+#               All file actions run as the scanner account.
 #   [ScanDrop]  hidden; write for user "scanner" only, and only from the printer's address
 # The printer writes into ScanDrop (Scans/.incoming). A file counts as finished when its size has not
 # changed for a minute; it is never overwritten (a name clash gets " (2)", " (3)" …).
-# Disk sleep: sort only looks while the disk is in use anyway (oc-diskidle idle_min 0-4), so it never
-# wakes the disk or keeps it awake; a printer writing a file is such use.
+# Disk sleep: with nothing waiting, sort only looks while the disk is in use anyway (oc-diskidle idle_min
+# 0-4). A file waiting in .incoming means the printer just wrote to the disk, so it is filed then without
+# waiting for other disk use.
 B=/mnt/tcdata/Scans; IN=$B/.incoming; CONF=/etc/samba/oc-shares.conf; SEEN=/tmp/oc-scans.seen
 PQ=/tmp/oc-scan-pushq; KEY=/etc/oc/secrets/copy_key; PLOG=/etc/oc/scan-push.log
 set -u
@@ -44,7 +49,7 @@ write_conf() {
 [Scans]
 	path = $B
 	comment = Scans from the printer
-	valid users = @tmusers
+	valid users = @tmusers @ocscans
 	read only = yes
 $( [ -n "$users" ] && echo "	write list = $users" )
 	force user = scanner
@@ -69,7 +74,21 @@ EOF
 	else
 		echo '# Scans folder off (oc-scans)' > $CONF.new
 	fi
+	# Public folder with the Windows app: its section comes from oc-public
+	[ -x /usr/sbin/oc-public ] && /usr/sbin/oc-public conf >> $CONF.new
+	# back to [global]: the samba4 service adds its own global lines after this file (log noise
+	# "Global parameter ... found in service section" every minute)
+	printf '[global]\n' >> $CONF.new
 	mv $CONF.new $CONF
+}
+# lowest SMB version in the template (the template is a kept settings file: this also fixes an old one)
+TPL=/etc/samba/smb.conf.template
+set_proto() {
+	local want=SMB3; [ "$(uci -q get opencapsule.scans.smb2)" = 1 ] && want=SMB2_02
+	[ -f $TPL ] || return 0
+	grep -q "^[[:space:]]*server min protocol = $want\$" $TPL && return 1
+	sed -i "s/^\([[:space:]]*server min protocol = \).*/\1$want/" $TPL
+	return 0
 }
 # the scanner account owns every scan and folder, so people with change rights can move and delete them
 fix_owner() {
@@ -98,8 +117,9 @@ free_name() {
 do_sort() {
 	mounted || return 0
 	[ -d $IN ] || return 0
-	disk_in_use "${1:-}" || return 0
-	local now=$(date +%s) f name size key moved=0
+	local now=$(date +%s) f name size key new=/tmp/oc-scans.new
+	[ -n "$(find $IN -type f ! -name '.*' 2>/dev/null | head -n 1)" ] || disk_in_use "${1:-}" || return 0
+	rm -f $new
 	touch $SEEN
 	find $IN -type f ! -name '.*' 2>/dev/null | while IFS= read -r f; do
 		size=$(stat -c %s "$f" 2>/dev/null) || continue
@@ -107,16 +127,22 @@ do_sort() {
 		# finished = seen with the same size and time on the previous run, and older than 60 s
 		if grep -qxF "$key" $SEEN && [ $((now - $(stat -c %Y "$f"))) -ge 60 ]; then
 			d="$B/$(date +%Y)/$(date '+%m %B')/$(date +%d)"
+			[ -d "$d" ] || touch $new
 			mkdir -p "$d" && chown scanner:tmusers "$B/$(date +%Y)" "$B/$(date +%Y)/$(date '+%m %B')" "$d" && \
 				chmod 0770 "$B/$(date +%Y)" "$B/$(date +%Y)/$(date '+%m %B')" "$d"
 			name=$(basename "$f")
 			t=$(free_name "$d" "$name")
 			mv -n "$f" "$t" && chown scanner:tmusers "$t" && chmod 0660 "$t" && \
-				/usr/sbin/oc-event "New scan: ${t#$B/}" && { /usr/sbin/oc-mail queue "$t"; push_queue "$t"; }
+				/usr/sbin/oc-event "New scan: ${t#$B/}" && { /usr/sbin/oc-mail queue "$t"; push_queue "$t"; touch $new.mail; }
 		fi
 		echo "$key" >> $SEEN.new
 	done
 	mv -f $SEEN.new $SEEN 2>/dev/null || : > $SEEN
+	# a new day folder: computers that have Scans open did not see it until Samba restarted;
+	# closing the share makes them open it again (Windows and macOS do that by themselves)
+	[ -f $new ] && { smbcontrol smbd close-share Scans >/dev/null 2>&1; rm -f $new; }
+	# e-mail the new scans now, not at the next 5-minute run
+	[ -f $new.mail ] && { rm -f $new.mail; ( /usr/sbin/oc-mail run >/dev/null 2>&1 & ); }
 	# empty sub-folders the printer may have made
 	find $IN -mindepth 1 -type d -empty -delete 2>/dev/null
 	return 0
@@ -162,7 +188,7 @@ case "${1:-}" in
 users)
 	list=""
 	for u in ${2:-}; do
-		awk -F: -v u="$u" '$1=="tmusers"{n=split($4,a,",");for(i=1;i<=n;i++)if(a[i]==u)f=1} END{exit !f}' /etc/group || die "$u is not a backup user"
+		awk -F: -v u="$u" '$1=="tmusers"||$1=="ocscans"{n=split($4,a,",");for(i=1;i<=n;i++)if(a[i]==u)f=1} END{exit !f}' /etc/group || die "$u is not a backup or Scans user"
 		list="$list $u"
 	done
 	uci set opencapsule.scans=scans; uci set opencapsule.scans.users="${list# }"; uci commit opencapsule
@@ -181,11 +207,12 @@ push)
 	esac ;;
 status)
 	n=0; [ -d $IN ] && mounted && n=$(find $IN -type f ! -name '.*' 2>/dev/null | wc -l)
-	printf '{"enabled":%s,"printer":"%s","password":%s,"waiting":%d,"disk":%s,"users":"%s","backup_users":"%s","push":{"enabled":%s,"host":"%s","port":"%s","user":"%s","path":"%s","queue":%d,"log":"%s"}}\n' \
+	printf '{"smb2":%s,"enabled":%s,"printer":"%s","password":%s,"waiting":%d,"disk":%s,"users":"%s","backup_users":"%s","push":{"enabled":%s,"host":"%s","port":"%s","user":"%s","path":"%s","queue":%d,"log":"%s"}}\n' \
+		"$([ "$(uci -q get opencapsule.scans.smb2)" = 1 ] && echo true || echo false)" \
 		"$([ "$(uci -q get opencapsule.scans.enabled)" = 1 ] && echo true || echo false)" \
 		"$(json_str "$(uci -q get opencapsule.scans.printer)")" "$(has_pw && echo true || echo false)" "$n" \
 		"$(mounted && echo true || echo false)" "$(json_str "$(uci -q get opencapsule.scans.users)")" \
-		"$(grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' ' ')" "$([ "$(pg enabled)" = 1 ] && echo true || echo false)" \
+		"$(grep -E '^(tmusers|ocscans):' /etc/group | cut -d: -f4 | tr ',' ' ' | tr -s ' ' | sed 's/^ //; s/ $//')" "$([ "$(pg enabled)" = 1 ] && echo true || echo false)" \
 		"$(json_str "$(pg host)")" "$(json_str "$(pg port)")" "$(json_str "$(pg user)")" "$(json_str "$(pg path)")" \
 		"$(ls $PQ 2>/dev/null | wc -l)" "$(json_str "$( { tail -n 8 $PLOG; cat /tmp/oc-scan-push.wait; } 2>/dev/null | tr '\n' '|')")" ;;
 password)
@@ -206,6 +233,12 @@ disable)
 	uci set opencapsule.scans=scans; uci set opencapsule.scans.enabled=0; uci commit opencapsule
 	reload; /usr/sbin/oc-event "Scans folder off"; echo ok ;;
 sort) do_sort "${2:-}" ;;
+conf) write_conf; set_proto || : ;;
+smb2)
+	case "${2:-}" in 1|0) ;; *) die "usage: oc-scans smb2 1|0" ;; esac
+	uci set opencapsule.scans=scans; uci set opencapsule.scans.smb2="$2"; uci commit opencapsule
+	set_proto && { /etc/init.d/samba4 reload >/dev/null 2>&1 || /etc/init.d/samba4 restart >/dev/null 2>&1; }
+	/usr/sbin/oc-event "Older printers (SMB 2) $([ "$2" = 1 ] && echo allowed || echo not allowed)"; echo ok ;;
 list)
 	mounted || { echo '{"scans":[]}'; exit 0; }
 	printf '{"scans":['

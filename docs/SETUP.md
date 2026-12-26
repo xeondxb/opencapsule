@@ -54,8 +54,10 @@ Every computer gets its **own backup user**: that keeps backups apart and lets y
 ## 6. Windows (OpenCapsule Backup app)
 
 **Install**
-1. Download the installer `OpenCapsuleBackupSetup-x.y.z.exe` from the project page (opensource.amir.ws/opencapsule)
-   or the GitHub **Releases**, or build it yourself (below). Check its SHA-256 checksum against the one shown on the
+1. Copy the installer `OpenCapsuleBackupSetup-x.y.z.exe` from the box's **Public** folder: in File Explorer open
+   `\\OpenCapsule\Public` and sign in with your backup user (firmware 13a or newer; the box downloads the installer by
+   itself a few minutes after it starts and checks its SHA-256). Or download it from the project page
+   (opensource.amir.ws/opencapsule) or the GitHub **Releases**, or build it yourself (below). Check its SHA-256 checksum against the one shown on the
    download page. In PowerShell:
    ```
    Get-FileHash .\OpenCapsuleBackupSetup-x.y.z.exe

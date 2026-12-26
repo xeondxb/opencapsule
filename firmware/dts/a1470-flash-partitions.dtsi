@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later OR MIT
 /*
  * SPI flash partitions for the Apple AirPort Time Capsule A1470 (OpenCapsule).
- * Map: docs/stage4_build.md section 9. MX25L25635F, 32 MiB, 64 KiB sectors.
+ * MX25L25635F, 32 MiB, 64 KiB sectors.
  *
  * A1470_FLASH_RW not defined (default): EVERY partition is read-only. Used for the
  * read-and-compare test. Defined: firmware/kernel/rootfs and rootfs_data become writable

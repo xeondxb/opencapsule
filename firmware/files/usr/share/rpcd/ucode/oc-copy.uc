@@ -1,4 +1,4 @@
-// OpenCapsule second copy API (Phase 3 item 1, build 12b), ubus object "oc-copy".
+// OpenCapsule second copy API, ubus object "oc-copy".
 //   status | key | test | run                 see /usr/sbin/oc-copy
 //   set { enabled, target, usb_id, host, port, user, path, hour }
 'use strict';

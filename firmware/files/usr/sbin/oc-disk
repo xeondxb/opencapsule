@@ -12,7 +12,7 @@
 #   oc-disk job                            progress of the last job
 # Layout of a prepared disk (GPT): 1 "ocsys" ext4 (system area: logs, graphs), 2 "ocswap" swap
 # (optional, 2 GiB), 3 "tcdata" ext4 (backups, the rest of the disk). Labels are what the box
-# looks for; docs/disk_plan.md.
+# looks for.
 JOB=/tmp/oc-disk-job.json; PID=/tmp/oc-disk-job.pid; LOG=/tmp/oc-disk-job.log
 SWAP_MIB=2048
 
@@ -82,7 +82,7 @@ do_prepare() { # dev swap sysgb
 	uci -q set opencapsule.disk=disk; uci set opencapsule.disk.swap="$2"; uci commit opencapsule
 	step 6 "Formatting the backup area"
 	# one inode per MiB (Time Machine bands are 8 MiB files), 1 % reserved, large extended
-	# attributes for macOS file streams (docs/disk_plan.md)
+	# attributes for macOS file streams
 	mkfs.ext4 -F -q -E lazy_itable_init=0,lazy_journal_init=0 -L tcdata -m 1 -i 1048576 -O ea_inode /dev/${d}$n >> $LOG 2>&1 || fail "backup area: $(tail -n 1 $LOG)"
 	step 7 "Mounting"
 	OC_NO_EVENT=1 /usr/sbin/oc-diskguard boot >> $LOG 2>&1

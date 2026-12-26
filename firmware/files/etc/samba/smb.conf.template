@@ -27,7 +27,7 @@
 	# SMB signing: On / Auto / Off, default Off (faster on this CPU).
 	# Written by /usr/sbin/oc-smbsigning from uci opencapsule.smb.signing.
 	include = /etc/samba/oc-signing.conf
-	# When signing is used: AES-128-CMAC first: about 3x faster than GMAC on this CPU (no AES/NEON units; docs/smb_speed_b8.md)
+	# When signing is used: AES-128-CMAC first: about 3x faster than GMAC on this CPU (no AES/NEON units)
 	server smb3 signing algorithms = AES-128-CMAC, AES-128-GMAC, HMAC-SHA256
 	ntlm auth = ntlmv2-only
 
@@ -59,6 +59,13 @@
 	log level = 1
 	logging = syslog@1
 	socket options = IPTOS_LOWDELAY TCP_NODELAY
+
+	## Who is connected, and per-user rules: /usr/sbin/oc-smbconnect runs as root
+	## each time a computer opens a share. It records the session in RAM for the web admin and, on the
+	## Backups share only, refuses a disabled user and a second computer for a "One computer" user
+	## (exit 1 + "close = yes"). Every other case returns 0. Set here, it applies to every share.
+	root preexec = /usr/sbin/oc-smbconnect "%U" "%I" "%m" "%S" "%a"
+	root preexec close = yes
 
 	## Time Machine size limit: one limit for all users, and an own limit per user,
 	## written by /usr/sbin/a1470-tmuser from uci opencapsule.tm. %U = the user who signs in; a user

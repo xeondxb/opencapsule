@@ -2,7 +2,7 @@
 # Goal 1: initramfs kernel the Apple CFE loads over TFTP with
 #   boot -tftp -raw -addr=0x8C000000 -max=0xE00000 <server>:<file>
 # Form: plain zImage + appended DTB (initramfs built in). No header, no lzma, no TRX:
-# the CFE raw loader starts the file at its first byte (docs/stage4_build.md section 3).
+# the CFE raw loader starts the file at its first byte.
 # Low-memory stub (openwrt/a1470-lowmem-stub.S, copied next to this Makefile by
 # apply_a1470.sh): CFE starts the file at 0x8C000000; the stub moves the zImage to
 # 0x02000000 so Linux uses both RAM banks. The stub copies 0xDFFF00 bytes; the whole

@@ -5,7 +5,7 @@
 'require poll';
 'require dom';
 
-/* Disks (Phase 2): the backup disk inside the box and USB drives.
+/* Disks: the backup disk inside the box and USB drives.
    Backup disk: no disk / ready / new blank disk / disk from another system. Setting a disk up
    erases it, so it is never automatic: the wizard explains what happens and the user types the
    drive name. USB drives: format as exFAT, FAT32 or ext4 with the same typed confirmation; the

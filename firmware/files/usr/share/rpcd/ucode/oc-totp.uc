@@ -1,4 +1,4 @@
-// OpenCapsule two-factor sign-in (Phase 3 item 2, build 12b), ubus object "oc-totp".
+// OpenCapsule two-factor sign-in, ubus object "oc-totp".
 // TOTP per RFC 6238 (HMAC-SHA1, 30 s, 6 digits), the kind every authenticator app uses.
 //   status                    { enabled, recovery_left }
 //   begin                     new secret (pending until confirmed): { secret (base32), uri }

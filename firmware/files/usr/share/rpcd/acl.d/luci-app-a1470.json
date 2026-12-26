@@ -2,13 +2,22 @@
 	"luci-app-a1470": {
 		"description": "OpenCapsule backups page",
 		"read": {
-			"ubus": { "a1470": [ "status", "user_usage" ] }
+			"ubus": { "a1470": [ "status", "user_usage", "live" ] }
 		},
 		"write": {
 			"ubus": {
-				"a1470": [ "scan", "user_add", "user_passwd", "user_del", "set_user_limit", "set_limit", "set_signing", "ssh_policy", "ssh_refresh" ],
+				"a1470": [ "scan", "user_add", "user_passwd", "user_edit", "user_enable", "user_del", "set_user_limit", "set_limit", "set_signing", "ssh_policy", "ssh_refresh" ],
 				"luci": [ "setPassword" ]
 			}
+		}
+	},
+	"oc-sessions": {
+		"description": "OpenCapsule Sessions page (Advanced): who is connected; the admin can end a connection",
+		"read": {
+			"ubus": { "a1470": [ "live" ] }
+		},
+		"write": {
+			"ubus": { "a1470": [ "session_close" ] }
 		}
 	}
 }

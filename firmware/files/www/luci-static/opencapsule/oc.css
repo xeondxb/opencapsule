@@ -363,12 +363,12 @@ main.oc-signin h2 { margin-bottom: 12px; font-size: 1.6rem; }
 .oc-accept input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
 .oc-fp code { display: block; font-size: 12.5px; line-height: 1.5; word-break: break-all; }
 
-/* Phone width (build 10f): wide tables scroll inside their card; long select texts never widen the page */
+/* Phone width: wide tables scroll inside their card; long select texts never widen the page */
 .oc-tablewrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 body.oc select, body.oc .cbi-input-select { max-width: 100%; }
 @media (max-width: 760px) { body.oc .cbi-value-field select { width: 100%; min-width: 0; } body.oc .cbi-value { min-width: 0; display: block; } body.oc .cbi-value-field { width: 100%; } }
 
-/* Disks page (Phase 2): job progress, typed confirmation, USB drive list */
+/* Disks page: job progress, typed confirmation, USB drive list */
 .oc-meter { height: 10px; border-radius: 999px; background: color-mix(in srgb, currentColor 10%, transparent); overflow: hidden; max-width: 30rem; margin: 6px 0 10px; }
 .oc-meter > span { display: block; height: 100%; background: var(--oc-teal); border-radius: inherit; transition: width .4s ease; }
 .oc-job[data-state="failed"] .oc-meter > span { background: var(--oc-red); }
@@ -390,7 +390,7 @@ body.oc select, body.oc .cbi-input-select { max-width: 100%; }
 .oc-timeline span[data-n="0"] { background: color-mix(in srgb, currentColor 12%, transparent); }
 .oc-timeline-k { display: flex; justify-content: space-between; max-width: 30rem; font-size: 12px; color: var(--oc-steel); }
 
-/* dashboard graphs (Phase 3, build 12a); series colors validated (blue, orange) on light and dark */
+/* dashboard graphs; series colors validated (blue, orange) on light and dark */
 :root { --oc-s1: #257de0; --oc-s2: #f47230; }
 :root[data-theme="dark"] { --oc-s1: #338ced; --oc-s2: #e76624; }
 .oc-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin: 8px 0 16px; }
@@ -418,7 +418,7 @@ body.oc select, body.oc .cbi-input-select { max-width: 100%; }
 .oc-period { display: flex; gap: 6px; margin: 4px 0 8px; }
 .oc-period button[aria-pressed="true"] { font-weight: 700; }
 
-/* Scans page (Phase 3, build 12a) */
+/* Scans page */
 .oc-tablewrap { overflow-x: auto; }
 table.oc-scans td { vertical-align: middle; }
 table.oc-scans .oc-sub { color: var(--oc-steel); }
@@ -470,3 +470,16 @@ table.oc-scans .oc-sub { color: var(--oc-steel); }
 .oc-pc-icon .oc-icon { width: 24px; height: 24px; }
 .oc-os { display: inline-block; padding: 0 6px; border-radius: 4px; border: 1px solid var(--oc-line); color: var(--oc-ink); font-size: 12px; font-weight: 600; }
 .oc-pc .oc-facts { margin: 12px 0 0; font-size: 13px; }
+
+/* "Right now" card, live state on backup cards, backup users */
+.oc-adv-inline { display: none; }
+html[data-oc-mode="advanced"] .oc-adv-inline { display: inline; }
+.oc-now .oc-computer .oc-meter { grid-column: 2 / -1; width: 100%; max-width: none; margin: 2px 0 0; }
+.oc-now-last h4 { margin: 14px 0 4px; font-size: 14px; color: var(--oc-steel); font-weight: 600; }
+.oc-now-last ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 14px; }
+.oc-pc-live { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, var(--oc-teal) 8%, transparent); font-size: 14px; }
+.oc-pc-live .oc-meter { margin: 6px 0 2px; max-width: none; }
+.oc-user-note { display: block; color: var(--oc-steel); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+.oc-user-pcs { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--oc-steel); }
+.oc-dialog-field { margin: 0 0 12px; }
+.oc-dialog-field > label { display: block; font-weight: 600; margin-bottom: 4px; }

@@ -1,20 +1,32 @@
 #!/bin/sh
-# Time Machine users on the A1470 (OpenCapsule).
-#   a1470-tmuser list
-#   a1470-tmuser add <name>          password read from stdin (one line)
-#   a1470-tmuser passwd <name>       password read from stdin (one line)
-#   a1470-tmuser limit <GB>          size limit for all users, 0 = no limit
+# Backup users on the OpenCapsule box (OpenCapsule).
+#   a1470-tmuser list                     backup users (group tmusers), one per line
+#   a1470-tmuser list-scans               "Scans only" users (group ocscans), one per line
+#   a1470-tmuser add <name> [backup|scans] [several|one]   password read from stdin (one line)
+#   a1470-tmuser passwd <name>            password read from stdin (one line); also after a reset
+#   a1470-tmuser rename <old> <new>       new password read from stdin (the computers sign in again)
+#   a1470-tmuser note <name>              notes read from stdin (one line, at most 200 characters)
+#   a1470-tmuser mode <name> one|several  one computer only, or several computers (Macs and PCs)
+#   a1470-tmuser unlock <name>            "One computer": forget the computer, the next one to connect is kept
+#   a1470-tmuser disable|enable <name>    a disabled user cannot sign in (backups stay)
+#   a1470-tmuser connected <name>         exit 0 when a computer is connected with this user right now
+#   a1470-tmuser limit <GB>               size limit for all users, 0 = no limit
 #   a1470-tmuser ulimit <name> <GB|all>   own limit for one user (0 = no limit), "all" = as for all users
-#   a1470-tmuser limits              "<name> <GB>" for users with an own limit
-#   a1470-tmuser apply               write the Samba limit files from uci (boot, after changes)
+#   a1470-tmuser limits                   "<name> <GB>" for users with an own limit
+#   a1470-tmuser apply                    write the Samba limit files from uci (boot, after changes)
 #   a1470-tmuser del <name> keep|delete   remove the user; keep (default) or delete its backups
-#   a1470-tmuser usage               "<name> <KiB used>" per user
-# A user is a system account without login shell, member of group "tmusers",
-# with a Samba password and a private folder /mnt/tcdata/TimeMachine/<name> (mode 0700).
-# Passwords never appear on a command line or in a log.
+#   a1470-tmuser usage                    "<name> <KiB used>" per backup user
+# A backup user is a system account without login shell, member of group "tmusers", with a Samba
+# password and a private folder /mnt/tcdata/TimeMachine/<name> (mode 0700). A "Scans only" user
+# is a member of group "ocscans": it can open the Scans folder, has no backup space.
+# Per-user settings live in uci: config user (option name, mode one|several, disabled,
+# note, lock_key/lock_ip/lock_name/lock_time); /usr/sbin/oc-smbconnect enforces them when a
+# computer connects. Every change is a key event (oc-event). Passwords never appear on a command
+# line or in a log.
 set -u
 BASE=/mnt/tcdata/TimeMachine
 die() { echo "error: $*" >&2; exit 1; }
+ev() { /usr/sbin/oc-event "$*" 2>/dev/null; logger -t a1470-tmuser "$*"; }
 valid_name() { echo "$1" | grep -Eq '^[a-z][a-z0-9_-]{0,30}$'; }
 read_pw() {
 	IFS= read -r PW || true
@@ -23,6 +35,21 @@ read_pw() {
 	[ ${#PW} -le 128 ] || die "password too long"
 }
 next_uid() { awk -F: 'BEGIN{m=1000} $3>m && $3<60000 {m=$3} END{print m+1}' /etc/passwd; }
+# group helpers: membership lists in field 4 of /etc/group
+members() { grep "^$1:" /etc/group | cut -d: -f4 | tr ',' '\n' | grep -v '^$'; }
+in_grp() { awk -F: -v g="$1" -v u="$2" '$1==g{n=split($4,a,",");for(i=1;i<=n;i++)if(a[i]==u)f=1} END{exit !f}' /etc/group; }
+in_group() { in_grp tmusers "$1"; }
+in_any() { in_grp tmusers "$1" || in_grp ocscans "$1"; }
+grp_put() {   # grp_put <group> <user> | grp_put <group> <user> <new name>  (rename) | grp_put <group> <user> -  (remove)
+	awk -F: -v OFS=: -v g="$1" -v u="$2" -v n="${3:-+}" '$1==g{c=split($4,a,",");s="";f=0
+		for(i=1;i<=c;i++){ if(a[i]=="")continue; v=a[i]; if(v==u){f=1; if(n=="-")continue; if(n!="+")v=n} s=s (s==""?"":",") v }
+		if(!f && n=="+") s=s (s==""?"":",") u; $4=s}1' /etc/group > /etc/group.oc-new && cat /etc/group.oc-new > /etc/group && rm -f /etc/group.oc-new
+}
+scans_group() {   # group for "Scans only" users, created when first needed (first free gid from 1001)
+	grep -q '^ocscans:' /etc/group && return 0
+	G=$(awk -F: 'BEGIN{g=1001} {u[$3]=1} END{while(u[g])g++; print g}' /etc/group)
+	echo "ocscans:x:$G:" >> /etc/group
+}
 # Limits live in uci (kept by updates): opencapsule.tm.limit_gb, list opencapsule.tm.user_limit "<name>:<GB>"
 LIMDIR=/etc/samba/oc-tmuser
 tm_section() { uci -q get opencapsule.tm >/dev/null || { uci set opencapsule.tm=tm; uci set opencapsule.tm.limit_gb=0; }; }
@@ -33,6 +60,15 @@ set_user_limit() {   # <name> <GB|""> ("" = remove the own limit)
 	[ -n "$2" ] && uci add_list opencapsule.tm.user_limit="$1:$2"
 	uci commit opencapsule
 }
+# per-user settings section (anonymous "config user" with option name); "new" creates it
+usec() {
+	for s in $(uci -q -X show opencapsule | sed -n 's/^opencapsule\.\([^.=]*\)=user$/\1/p'); do
+		[ "$(uci -q get opencapsule.$s.name)" = "$1" ] && { echo "$s"; return 0; }
+	done
+	[ "${2:-}" = new ] || return 1
+	s=$(uci add opencapsule user) && uci set opencapsule.$s.name="$1" && echo "$s"
+}
+unlock_sec() { for o in lock_key lock_ip lock_name lock_time; do uci -q delete opencapsule.$1.$o; done; }
 apply_limits() {
 	G=$(uci -q get opencapsule.tm.limit_gb); G=${G:-0}
 	mkdir -p "$LIMDIR"
@@ -40,67 +76,190 @@ apply_limits() {
 	else echo "# no limit for all users" > /etc/samba/oc-tmlimit.conf; fi
 	rm -f "$LIMDIR"/*.conf
 	# every user gets a file (an empty one keeps the limit for all users), so Samba never misses an include
-	for N in $(grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' ' '); do
+	for N in $(members tmusers) $(members ocscans); do
 		L=$(user_limit "$N")
-		if [ -n "$L" ]; then echo "fruit:time machine max size = ${L}G" > "$LIMDIR/$N.conf"
+		if [ -n "$L" ] && in_group "$N"; then echo "fruit:time machine max size = ${L}G" > "$LIMDIR/$N.conf"
 		else echo "# $N: limit for all users" > "$LIMDIR/$N.conf"; fi
 	done
 	# share held off after an unexpected stop (oc-diskguard): no reload, it could start Samba
 	[ -s /tmp/oc-diskcheck.json ] || /etc/init.d/samba4 reload >/dev/null 2>&1
 	return 0
 }
-in_group() { awk -F: -v u="$1" '$1=="tmusers"{n=split($4,a,",");for(i=1;i<=n;i++)if(a[i]==u)f=1} END{exit !f}' /etc/group; }
+# Is a computer connected with this user right now? smbstatus is not in the image, so: the session
+# records of oc-smbconnect, then every smbd client process (its user id, or its folder as working dir).
+connected() {
+	local u=$1 uid f p
+	if command -v smbstatus >/dev/null 2>&1 && smbstatus -b 2>/dev/null | awk -v u="$u" '$2==u{f=1} END{exit !f}'; then return 0; fi
+	for f in /tmp/oc-sess/*; do
+		[ -f "$f" ] || continue; p=${f##*/}; p=${p%%-*}
+		[ -d "/proc/$p" ] && [ "$(cut -f1 "$f")" = "$u" ] && return 0
+	done
+	uid=$(awk -F: -v u="$u" '$1==u{print $3}' /etc/passwd)
+	for p in /proc/[0-9]*; do
+		case "$(cat $p/comm 2>/dev/null)" in smbd\[*) ;; *) continue ;; esac
+		[ -n "$uid" ] && awk -v id="$uid" '/^Uid:/{ if ($3 == id) f=1 } END{exit !f}' $p/status 2>/dev/null && return 0
+		case "$(readlink $p/cwd 2>/dev/null)" in "$BASE/$u"|"$BASE/$u"/*) return 0 ;; esac
+	done
+	return 1
+}
+busy_msg() { die "$1 is connected right now (a backup may be running). Try again when that computer has finished, or switch it off first."; }
+# a disabled user stays disabled after a password change (smbpasswd -a can enable it again)
+keep_disabled() { S=$(usec "$1") && [ "$(uci -q get opencapsule.$S.disabled)" = 1 ] && smbpasswd -d "$1" >/dev/null 2>&1; return 0; }
+set_pw() { printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s -a "$1" >/dev/null || die "smbpasswd failed"; keep_disabled "$1"; }
 
 case "${1:-}" in
 list)
-	grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' '\n' | grep -v '^$' ;;
+	members tmusers ;;
+list-scans)
+	members ocscans ;;
 add)
-	N="${2:-}"; valid_name "$N" || die "name: lower-case letters, digits, - and _, max 31, starting with a letter"
+	N="${2:-}"; T="${3:-backup}"; MO="${4:-several}"
+	valid_name "$N" || die "name: lower-case letters, digits, - and _, max 31, starting with a letter"
 	[ "$N" = scanner ] && die "the name scanner is kept for the printer"
+	case "$T" in backup|scans) ;; *) die "type: backup or scans" ;; esac
+	case "$MO" in one|several) ;; *) die "computers: one or several" ;; esac
 	grep -q "^$N:" /etc/passwd && die "user $N exists"
+	grep -q "^$N:" /etc/group && die "the name $N is taken by a system group"
 	read_pw
-	grep -q " /mnt/tcdata " /proc/mounts || die "data disk not mounted"
 	U=$(next_uid)
-	echo "$N:x:$U:1000:Time Machine user:/var/empty:/bin/false" >> /etc/passwd
-	echo "$N:*:0:0:99999:7:::" >> /etc/shadow
-	if grep -q '^tmusers:x:1000:$' /etc/group; then sed -i "s/^tmusers:x:1000:\$/tmusers:x:1000:$N/" /etc/group
-	else sed -i "s/^\(tmusers:x:1000:.*\)\$/\1,$N/" /etc/group; fi
-	mkdir -p "$BASE/$N" && chown "$N:tmusers" "$BASE/$N" && chmod 0700 "$BASE/$N"
-	printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s -a "$N" >/dev/null || die "smbpasswd failed"
+	if [ "$T" = backup ]; then
+		grep -q " /mnt/tcdata " /proc/mounts || die "data disk not mounted"
+		echo "$N:x:$U:1000:Time Machine user:/var/empty:/bin/false" >> /etc/passwd
+		echo "$N:*:0:0:99999:7:::" >> /etc/shadow
+		grp_put tmusers "$N"
+		mkdir -p "$BASE/$N" && chown "$N:tmusers" "$BASE/$N" && chmod 0700 "$BASE/$N"
+	else
+		scans_group; G=$(grep '^ocscans:' /etc/group | cut -d: -f3)
+		echo "$N:x:$U:$G:Scans user:/var/empty:/bin/false" >> /etc/passwd
+		echo "$N:*:0:0:99999:7:::" >> /etc/shadow
+		grp_put ocscans "$N"
+	fi
+	set_pw "$N"
+	S=$(usec "$N" new); uci set opencapsule.$S.mode="$MO"; uci -q delete opencapsule.$S.disabled; unlock_sec "$S"; uci commit opencapsule
 	apply_limits
-	logger -t a1470-tmuser "user $N added"
+	if [ "$T" = backup ]; then ev "Backup user $N added ($([ "$MO" = one ] && echo "one computer" || echo "several computers"))"
+	else ev "Scans user $N added"; fi
 	echo "user $N added" ;;
 passwd)
-	N="${2:-}"; valid_name "$N" && in_group "$N" || die "no such Time Machine user"
+	N="${2:-}"; valid_name "$N" && in_any "$N" || die "no such user"
 	read_pw
-	printf '%s\n%s\n' "$PW" "$PW" | smbpasswd -s "$N" >/dev/null || die "smbpasswd failed"
-	logger -t a1470-tmuser "password changed for $N"
+	set_pw "$N"
+	ev "Password changed for user $N"
 	echo "password changed" ;;
+rename)
+	O="${2:-}"; N="${3:-}"
+	valid_name "$O" && in_any "$O" || die "no such user"
+	valid_name "$N" || die "new name: lower-case letters, digits, - and _, max 31, starting with a letter"
+	[ "$N" = scanner ] && die "the name scanner is kept for the printer"
+	[ "$O" = "$N" ] && die "the new name is the same as the old one"
+	grep -q "^$N:" /etc/passwd && die "user $N exists"
+	grep -q "^$N:" /etc/group && die "the name $N is taken by a system group"
+	read_pw
+	connected "$O" && busy_msg "$O"
+	if in_group "$O"; then
+		grep -q " /mnt/tcdata " /proc/mounts || die "data disk not mounted"
+		[ -e "$BASE/$N" ] && die "a folder with backups for $N exists already (kept from a deleted user). Choose another name, or add $N again to use those backups."
+	fi
+	smbpasswd -x "$O" >/dev/null 2>&1
+	for F in /etc/passwd /etc/shadow; do
+		awk -F: -v OFS=: -v o="$O" -v n="$N" '$1==o{$1=n}1' "$F" > "$F.oc-new" && cat "$F.oc-new" > "$F" && rm -f "$F.oc-new"
+	done
+	if in_grp tmusers "$O"; then grp_put tmusers "$O" "$N"; fi
+	if in_grp ocscans "$O"; then grp_put ocscans "$O" "$N"; fi
+	[ -d "$BASE/$O" ] && mv "$BASE/$O" "$BASE/$N" && chown "$N:tmusers" "$BASE/$N"
+	L=$(user_limit "$O"); [ -n "$L" ] && { set_user_limit "$O" ""; set_user_limit "$N" "$L"; }
+	S=$(usec "$O") && uci set opencapsule.$S.name="$N"
+	SU=$(uci -q get opencapsule.scans.users)
+	if [ -n "$SU" ]; then
+		NU=$(for x in $SU; do [ "$x" = "$O" ] && echo "$N" || echo "$x"; done | tr '\n' ' ')
+		uci set opencapsule.scans.users="${NU% }"
+	fi
+	uci commit opencapsule
+	set_pw "$N"
+	rm -f "$LIMDIR/$O.conf" /tmp/oc-refused/"$O"
+	apply_limits
+	[ -n "$SU" ] && /usr/sbin/oc-scans conf >/dev/null 2>&1
+	ev "User $O renamed to $N"
+	echo "user $O is now $N; sign in again on its computers with the new name and password" ;;
+note)
+	N="${2:-}"; valid_name "$N" && in_any "$N" || die "no such user"
+	IFS= read -r T || true
+	T=$(printf '%s' "$T" | tr -d '\000-\037\177' | cut -c1-200)
+	S=$(usec "$N" new)
+	if [ -n "$T" ]; then uci set opencapsule.$S.note="$T"; else uci -q delete opencapsule.$S.note; fi
+	uci commit opencapsule
+	ev "Notes changed for user $N"
+	echo "notes saved" ;;
+mode)
+	N="${2:-}"; MO="${3:-}"
+	valid_name "$N" && in_group "$N" || die "no such backup user"
+	case "$MO" in one|several) ;; *) die "say one or several" ;; esac
+	S=$(usec "$N" new)
+	[ "$(uci -q get opencapsule.$S.mode)" = "$MO" ] && { echo "unchanged"; exit 0; }
+	uci set opencapsule.$S.mode="$MO"; unlock_sec "$S"; uci commit opencapsule
+	rm -f /tmp/oc-refused/"$N"
+	if [ "$MO" = one ]; then ev "Backup user $N set to one computer (the next computer that connects is kept)"
+	else ev "Backup user $N set to several computers"; fi
+	echo "saved" ;;
+unlock)
+	N="${2:-}"; valid_name "$N" && in_group "$N" || die "no such backup user"
+	S=$(usec "$N") || { echo "no computer kept"; exit 0; }
+	unlock_sec "$S"; uci commit opencapsule
+	rm -f /tmp/oc-refused/"$N"
+	ev "Backup user $N: computer released (the next computer that connects is kept)"
+	echo "released" ;;
+disable|enable)
+	N="${2:-}"; valid_name "$N" && in_any "$N" || die "no such user"
+	S=$(usec "$N" new)
+	if [ "$1" = disable ]; then
+		smbpasswd -d "$N" >/dev/null 2>&1
+		uci set opencapsule.$S.disabled=1; uci commit opencapsule
+		ev "User $N disabled"
+		echo "user $N disabled"
+	else
+		uci -q delete opencapsule.$S.disabled; uci commit opencapsule
+		smbpasswd -e "$N" >/dev/null 2>&1
+		ev "User $N enabled"
+		echo "user $N enabled"
+	fi ;;
+connected)
+	N="${2:-}"; valid_name "$N" || exit 1
+	connected "$N" ;;
 del)
 	N="${2:-}"; MODE="${3:-keep}"
-	valid_name "$N" && in_group "$N" || die "no such backup user"
+	valid_name "$N" && in_any "$N" || die "no such user"
 	case "$MODE" in keep|delete) ;; *) die "say keep or delete" ;; esac
 	# not while the user is connected: a Mac or PC may be backing up right now
-	if command -v smbstatus >/dev/null 2>&1 && smbstatus -b 2>/dev/null | awk -v u="$N" '$2==u{f=1} END{exit !f}'; then
-		die "$N is connected right now (a backup may be running). Try again when that computer has finished, or switch it off first."
-	fi
+	connected "$N" && busy_msg "$N"
+	SCANS=0; in_grp ocscans "$N" && ! in_group "$N" && SCANS=1
 	smbpasswd -x "$N" >/dev/null 2>&1
-	set_user_limit "$N" ""; rm -f "$LIMDIR/$N.conf"
+	set_user_limit "$N" ""; rm -f "$LIMDIR/$N.conf" /tmp/oc-refused/"$N"
+	S=$(usec "$N") && uci delete opencapsule.$S
+	SU=$(uci -q get opencapsule.scans.users)
+	if [ -n "$SU" ]; then
+		NU=$(for x in $SU; do [ "$x" = "$N" ] || echo "$x"; done | tr '\n' ' ')
+		uci set opencapsule.scans.users="${NU% }"
+	fi
+	uci commit opencapsule
+	[ -n "$SU" ] && /usr/sbin/oc-scans conf >/dev/null 2>&1
 	for F in /etc/passwd /etc/shadow; do awk -F: -v u="$N" '$1!=u' "$F" > "$F.oc-new" && cat "$F.oc-new" > "$F" && rm -f "$F.oc-new"; done
-	awk -F: -v OFS=: -v u="$N" '$1=="tmusers"{n=split($4,a,",");s="";for(i=1;i<=n;i++)if(a[i]!=u&&a[i]!="")s=s (s==""?"":",") a[i];$4=s}1' /etc/group > /etc/group.oc-new \
-		&& cat /etc/group.oc-new > /etc/group && rm -f /etc/group.oc-new
-	if [ "$MODE" = delete ]; then
+	in_grp tmusers "$N" && grp_put tmusers "$N" -
+	in_grp ocscans "$N" && grp_put ocscans "$N" -
+	if [ $SCANS = 1 ]; then
+		ev "Scans user $N deleted"
+		echo "user $N deleted"
+	elif [ "$MODE" = delete ]; then
 		[ -d "$BASE/$N" ] && rm -rf -- "${BASE:?}/$N"
-		logger -t a1470-tmuser "user $N deleted with its backups"
+		ev "Backup user $N deleted with its backups"
 		echo "user $N and its backups deleted"
 	else
 		# kept, locked to root; adding a user with the same name later gives the backups back
 		[ -d "$BASE/$N" ] && chown root:root "$BASE/$N" && chmod 0700 "$BASE/$N"
-		logger -t a1470-tmuser "user $N deleted, backups kept"
+		ev "Backup user $N deleted, backups kept"
 		echo "user $N deleted; its backups are kept"
 	fi ;;
 usage)
-	for N in $(grep '^tmusers:' /etc/group | cut -d: -f4 | tr ',' ' '); do
+	for N in $(members tmusers); do
 		[ -d "$BASE/$N" ] || continue
 		if command -v timeout >/dev/null 2>&1; then K=$(timeout 20 du -sk "$BASE/$N" 2>/dev/null | cut -f1)
 		else K=$(du -sk "$BASE/$N" 2>/dev/null | cut -f1); fi
@@ -112,6 +271,7 @@ limit)
 	# the share itself carries no limit any more (it would override the per-user files)
 	uci -q delete samba4.timemachine.timemachine_maxsize && uci commit samba4
 	apply_limits
+	ev "Space limit for all backup users set to $([ "$G" = 0 ] && echo "no limit" || echo "$G GB")"
 	echo "limit set" ;;
 ulimit)
 	N="${2:-}"; G="${3:-}"
@@ -119,12 +279,14 @@ ulimit)
 	if [ "$G" = all ]; then set_user_limit "$N" ""
 	else echo "$G" | grep -Eq '^[0-9]{1,6}$' || die "limit in GB, digits only, or all"; set_user_limit "$N" "$G"; fi
 	apply_limits
+	if [ "$G" = all ]; then ev "Space limit for backup user $N: same as for all users"
+	else ev "Space limit for backup user $N set to $([ "$G" = 0 ] && echo "no limit" || echo "$G GB")"; fi
 	echo "limit saved for $N" ;;
 limits)
 	for E in $(uci -q get opencapsule.tm.user_limit); do echo "$E" | tr ':' ' '; done ;;
 apply)
 	tm_section; uci commit opencapsule
-	# boxes from before 2026-12-20 kept the limit on the share: move it to the limit for all users
+	# boxes from before kept the limit on the share: move it to the limit for all users
 	OLD=$(uci -q get samba4.timemachine.timemachine_maxsize)
 	if [ -n "$OLD" ]; then
 		uci set opencapsule.tm.limit_gb="$OLD"; uci commit opencapsule
@@ -132,5 +294,5 @@ apply)
 	fi
 	apply_limits ;;
 *)
-	sed -n '2,12p' "$0"; exit 2 ;;
+	sed -n '2,18p' "$0"; exit 2 ;;
 esac

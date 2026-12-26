@@ -1,4 +1,4 @@
-// rpcd backend for the OpenCapsule "Logs" page (Phase 2). ubus object "oc-log".
+// rpcd backend for the OpenCapsule "Logs" page. ubus object "oc-log".
 // Three places: key events on the flash (/etc/oc/events.log), today's log in memory (logread),
 // older logs on the disk's system area (/mnt/ocsys/logs). Downloads go through cgi-download,
 // which only serves the paths this ACL allows (oc-features.json).

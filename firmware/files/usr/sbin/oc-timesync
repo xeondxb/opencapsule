@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule time sync : 1. the home router (time servers it
+# OpenCapsule time sync: 1. the home router (time servers it
 # announces by DHCP option 42, then the router itself), 2. the browser at sign-in (web admin,
 # rpcd "oc" set_time), 3. internet time servers: OFF by default. Every success is written
 # to the clock chip (a1470-rtc save, Apple's 1970 year base). Result: /tmp/oc-time.json

@@ -1,6 +1,6 @@
 #!/bin/sh /etc/rc.common
 # OpenCapsule: the box's own name in /etc/hosts. Samba looks up its own name several times
-# per connection; without an answer each lookup waits for DNS (25 s per connection on the bench).
+# per connection; without an answer each lookup waits for DNS (25 s per connection).
 START=12
 boot() { start; }
 start() {

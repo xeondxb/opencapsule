@@ -1,6 +1,6 @@
 #!/bin/sh
-# OpenCapsule (build 10b): every SATA disk that appears gets queue depth 1 (no NCQ):
-# the ASMedia AHCI controller lost track of queued commands under load (docs/build10_ncq_freeze.md).
+# OpenCapsule: every SATA disk that appears gets queue depth 1 (no NCQ):
+# the ASMedia AHCI controller lost track of queued commands under load.
 [ "$ACTION" = add ] && [ "$DEVTYPE" = disk ] || exit 0
 case "$DEVNAME" in sd*) ;; *) exit 0 ;; esac
 q=/sys/block/$DEVNAME/device/queue_depth

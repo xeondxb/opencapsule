@@ -1,5 +1,5 @@
 #!/bin/sh
-# Phase 3 (build 12a): dashboard data every 5 minutes (saved to the disk only piggy-backed on disk use).
+# dashboard data every 5 minutes (saved to the disk only piggy-backed on disk use).
 grep -q oc-stats /etc/crontabs/root 2>/dev/null || echo '*/5 * * * * /usr/sbin/oc-stats' >> /etc/crontabs/root
 # Scans folder (off until the owner sets it up on the Scans page); sorter every minute (cheap when idle)
 uci -q get opencapsule.scans >/dev/null || { uci set opencapsule.scans=scans; uci set opencapsule.scans.enabled='0'; uci commit opencapsule; }

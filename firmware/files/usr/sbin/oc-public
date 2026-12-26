@@ -1,0 +1,105 @@
+#!/bin/sh
+# OpenCapsule Public folder: one read-only network folder with the
+# OpenCapsule Backup app for Windows, so a person on the network opens \\OpenCapsule\Public, copies the
+# installer and installs it. Every box user (backup users and "Scans only" users) can open it; nobody can
+# change it from a computer. No guest access: the box stays sign-in only, and Windows 11 refuses guest
+# sign-ins anyway.
+#   oc-public conf          print the [Public] share section (oc-scans writes it into oc-shares.conf)
+#   oc-public fetch [force] put the files from the list on the disk: download each missing one over HTTPS
+#                           (certificate checked), keep it only if its size and SHA-256 match the list
+#   oc-public status        JSON: enabled, files present, last result
+#   oc-public enable|disable
+# The installer is too big for the flash chip (about 96 MB), so only the list ships in the firmware:
+# /etc/opencapsule/public-files, one line per file: NAME SIZE SHA256 URL. Files in the folder that are
+# not on the list (an older installer) are removed. cron runs "fetch" every 10 minutes; once all files
+# are in place it does nothing until the next restart (stamp in /tmp), and it never wakes a sleeping disk.
+P=/mnt/tcdata/Public; LIST=/etc/opencapsule/public-files; OK=/tmp/oc-public.ok; LOG=/tmp/oc-public.log
+set -u
+
+mounted() { grep -q ' /mnt/tcdata ext4 rw' /proc/mounts; }
+enabled() { [ "$(uci -q get opencapsule.public.enabled)" != 0 ]; }
+fsize() { wc -c < "$1" 2>/dev/null | tr -d " "; }
+awake() { hdparm -C /dev/sda 2>/dev/null | grep -q 'active/idle'; }
+log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> $LOG; logger -t oc-public "$*"; }
+
+readme() {
+	cat > $P/README.txt.new <<'EOF'
+OpenCapsule - Public folder
+
+OpenCapsuleBackupSetup-<version>.exe installs OpenCapsule Backup for Windows.
+1. Copy the file to your computer and run it.
+2. In the app, choose this box and sign in with your backup user
+   (the box's admin adds backup users on the Backups page of the web admin).
+
+This folder is read-only. The box keeps the installer up to date by itself.
+EOF
+	sed -i 's/$/\r/' $P/README.txt.new
+	mv $P/README.txt.new $P/README.txt
+}
+
+fetch() {
+	enabled && mounted || return 0
+	[ "${1:-}" = force ] || { [ -f $OK ] && return 0; awake || return 0; }
+	[ -s $LIST ] || return 0
+	mkdir -p $P && chown root:root $P && chmod 0755 $P
+	local name size sum url missing=0 want=" README.txt "
+	while read -r name size sum url; do
+		case "$name" in ''|\#*) continue ;; esac
+		case "$name" in */*|.*) continue ;; esac
+		want="$want$name "
+		if [ -f "$P/$name" ] && [ "$(fsize "$P/$name")" = "$size" ]; then
+			# a full checksum only after a restart (stamp) or on force: reading 96 MB every 10 minutes is waste
+			[ "$(sha256sum "$P/$name" | cut -d' ' -f1)" = "$sum" ] && continue
+			log "$name: checksum differs, downloading again"
+		fi
+		rm -f "$P/.$name.part"
+		if uclient-fetch -q -T 60 -O "$P/.$name.part" "$url" 2>/dev/null && \
+		   [ "$(fsize "$P/.$name.part")" = "$size" ] && \
+		   [ "$(sha256sum "$P/.$name.part" | cut -d' ' -f1)" = "$sum" ]; then
+			chmod 0644 "$P/.$name.part" && mv "$P/.$name.part" "$P/$name" && log "$name: downloaded and checked"
+		else
+			rm -f "$P/.$name.part"; missing=1; log "$name: download failed (no internet, or the file did not match the list)"
+		fi
+	done < $LIST
+	# remove what is not on the list (an older installer); never touches folders
+	for f in "$P"/* "$P"/.*; do
+		[ -f "$f" ] || continue
+		b=${f##*/}
+		case "$want" in *" $b "*) ;; *) case "$b" in .*.part) ;; *) rm -f "$f" ;; esac ;; esac
+	done
+	readme
+	[ $missing = 0 ] && touch $OK || rm -f $OK
+}
+
+case "${1:-}" in
+conf)
+	enabled || exit 0
+	cat <<EOF
+[Public]
+	path = $P
+	comment = OpenCapsule Backup app for Windows
+	valid users = @tmusers @ocscans
+	read only = yes
+	browseable = yes
+	hide dot files = yes
+	veto files = /.*.part/
+EOF
+	;;
+fetch) fetch "${2:-}" ;;
+status)
+	n=0; have=0
+	if [ -s $LIST ]; then
+		while read -r name size sum url; do
+			case "$name" in ''|\#*) continue ;; esac
+			n=$((n + 1)); [ -f "$P/$name" ] && [ "$(fsize "$P/$name")" = "$size" ] && have=$((have + 1))
+		done < $LIST
+	fi
+	printf '{"enabled":%s,"files":%d,"present":%d,"last":"%s"}\n' "$(enabled && echo true || echo false)" $n $have \
+		"$(tail -n 1 $LOG 2>/dev/null | sed 's/\\/\\\\/g; s/"/\\"/g')" ;;
+enable|disable)
+	uci set opencapsule.public=public; uci set opencapsule.public.enabled=$([ "$1" = enable ] && echo 1 || echo 0); uci commit opencapsule
+	/usr/sbin/oc-scans conf >/dev/null 2>&1; /etc/init.d/samba4 reload >/dev/null 2>&1
+	[ "$1" = enable ] && { rm -f $OK; fetch force; }
+	echo ok ;;
+*) echo "usage: oc-public conf|fetch [force]|status|enable|disable" >&2; exit 1 ;;
+esac

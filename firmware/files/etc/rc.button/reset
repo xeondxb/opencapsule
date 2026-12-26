@@ -1,8 +1,8 @@
 #!/bin/sh
 # Reset button. Backups are never erased or unlocked.
-#   under 2 s : nothing happens (shown on the web admin's Hardware page as a button test)
-#   2 to 9 s  : network settings back to the safe default (light: amber)
-#   10 s+     : back to first setup: admin password, SSH keys and backup users' passwords
+#   under 2 s: nothing happens (shown on the web admin's Hardware page as a button test)
+#   2 to 9 s: network settings back to the safe default (light: amber)
+#   10 s+: back to first setup: admin password, SSH keys and backup users' passwords
 #               cleared; network back to default (light: fast amber)
 # Replaces OpenWrt's reset handler, which would erase all settings after 5 s.
 [ "$ACTION" = pressed ] || [ "$ACTION" = released ] || exit 0

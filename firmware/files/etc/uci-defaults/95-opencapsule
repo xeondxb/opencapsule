@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule first-boot settings (build 9).
+# OpenCapsule first-boot settings.
 # Time: our own sync (oc-timesync) instead of sysntpd; no internet time by default.
 uci -q set system.ntp.enabled='0'
 uci -q set system.ntp.enable_server='0'

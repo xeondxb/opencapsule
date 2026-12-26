@@ -50,11 +50,11 @@ const methods = {
 			p.close();
 			if (root_pw_empty()) return { ok: false, message: 'The password was not saved. Try again.' };
 			sh('/usr/sbin/oc-setupgate apply');
-			// fix (b), build 11a: the SSH policy depends on the password (a1470-sshguard): apply it now,
+			// fix (b), the SSH policy depends on the password (a1470-sshguard): apply it now,
 			// not only at the next restart
 			sh('/usr/sbin/a1470-sshguard >/dev/null 2>&1');
 			sh('/usr/sbin/oc-event "First setup: admin password set"');
-			// the browser's time zone (scans were filed by UTC date); oc-timezone checks the name
+			// the browser's time zone; oc-timezone checks the name
 			let z = req.args.zone;
 			if (type(z) == 'string' && match(z, /^[A-Za-z0-9_\/+-]{1,64}$/)) sh("/usr/sbin/oc-timezone '" + z + "' >/dev/null 2>&1");
 			return { ok: true };

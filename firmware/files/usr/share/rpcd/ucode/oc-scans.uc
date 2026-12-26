@@ -1,4 +1,4 @@
-// OpenCapsule Scans folder API (Phase 3 item 6, build 12a), ubus object "oc-scans".
+// OpenCapsule Scans folder API, ubus object "oc-scans".
 //   status                         enabled, printer address, scanner password set, waiting files, disk
 //   list                           sorted scans, newest first (at most 500)
 //   setup  { printer, password }   password optional when one is set; switches the folder on
@@ -42,7 +42,15 @@ const methods = {
 		}
 	},
 	off: { call: function() { sh('/usr/sbin/oc-scans disable'); return { ok: true }; } },
-	// who may change scans from a computer (roadmap 2026-12-20): backup user names, space separated
+	// older printers that only speak SMB 2: whole box SMB 2.02 or newer, never SMB 1
+	smb2: {
+		args: { on: false },
+		call: function(req) {
+			let r = sh('/usr/sbin/oc-scans smb2 ' + (req.args.on ? '1' : '0') + ' 2>&1');
+			return r.rc == 0 ? { ok: true } : { ok: false, message: replace(r.out, /^oc-scans: /, '') };
+		}
+	},
+	// who may change scans from a computer: backup user names, space separated
 	users: {
 		args: { users: '' },
 		call: function(req) {
@@ -74,7 +82,7 @@ const methods = {
 		}
 	},
 	push_test: { call: function() { let r = sh('/usr/sbin/oc-scans push test 2>&1'); return { ok: r.rc == 0, message: replace(r.out, /^oc-scans: /, '') }; } },
-	// e-mail new scans (Phase 3 item 7)
+	// e-mail new scans
 	mail_status: { call: function() { return json(sh('/usr/sbin/oc-mail status').out || '{}'); } },
 	mail_test: { call: function() { let r = sh('/usr/sbin/oc-mail test 2>&1'); return { ok: r.rc == 0, message: replace(r.out, /^oc-mail: /, '') }; } },
 	mail_set: {

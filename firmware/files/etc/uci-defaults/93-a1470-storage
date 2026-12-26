@@ -38,7 +38,7 @@ uci -q get samba4.timemachine >/dev/null || {
 	uci set samba4.timemachine.timemachine='1'
 	uci set samba4.timemachine.timemachine_maxsize='1000'
 }
-# Windows image backups later (separate share, not active yet): see docs/windows_share_placeholder.md
+# Windows image backups later (separate share, not active yet):
 
 # no Apple product names anywhere in the product; the share is "Backups"
 # (also on boxes updated with settings kept)

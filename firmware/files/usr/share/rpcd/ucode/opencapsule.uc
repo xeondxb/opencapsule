@@ -1,4 +1,4 @@
-// rpcd backend for the OpenCapsule pages (OpenCapsule, build 9).
+// rpcd backend for the OpenCapsule pages (OpenCapsule).
 // ubus object "oc". Settings themselves are written by the pages through LuCI's uci API
 // (so network changes get LuCI's confirm-or-roll-back); this object reads status and runs
 // the small OpenCapsule tools.
@@ -70,7 +70,7 @@ function lan_addrs() {
 	return r;
 }
 
-// Phase 2: what the Overview says when the backup disk is not mounted: no disk inside, a new
+// what the Overview says when the backup disk is not mounted: no disk inside, a new
 // empty disk, a disk from another system, or the disk wizard is running (Disks page)
 function disk_setup(mounts) {
 	if (fs.access('/tmp/oc-disk-job.pid')) return 'preparing';
@@ -256,7 +256,7 @@ const methods = {
 			};
 		}
 	},
-	// dashboard graphs (Phase 3 item 4): rows from /tmp/oc-stats.txt (oc-stats, every 5 minutes),
+	// dashboard graphs: rows from /tmp/oc-stats.txt (oc-stats, every 5 minutes),
 	// at most about 300 points for the period; columns as in oc-stats, '-' becomes null.
 	stats: {
 		args: { hours: 24 },
@@ -274,7 +274,7 @@ const methods = {
 			return { hours: h, cols: [ 'time', 'board_c', 'disk_c', 'fan_rpm', 'load', 'mem_kb', 'used_kb', 'total_kb', 'rx', 'tx' ], rows: out };
 		}
 	},
-	// firmware versions and the way back (Phase 3 item 5): /usr/sbin/oc-firmware
+	// firmware versions and the way back: /usr/sbin/oc-firmware
 	firmware: { call: function() { return json(sh('/usr/sbin/oc-firmware status').out || '{}'); } },
 	firmware_goback: { call: function() { let r = sh('/usr/sbin/oc-firmware goback 2>&1'); return { ok: r.rc == 0, message: replace(r.out, /^oc-firmware: /, '') }; } },
 	firmware_unsigned: {

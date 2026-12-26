@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule firmware versions and the way back (Phase 3 item 5, build 12b).
+# OpenCapsule firmware versions and the way back.
 #   oc-firmware save        at start-up (oc-diskguard, after the system area is mounted): when the running
 #                           version is new, the saved current.tar becomes previous.tar and the running
 #                           flash (kernel bank + system) is saved as current.tar in /mnt/ocsys/firmware

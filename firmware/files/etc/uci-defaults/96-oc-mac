@@ -1,0 +1,21 @@
+#!/bin/sh
+# OpenCapsule each box gets its own network (MAC) address.
+# Apple left the Broadcom default in the bootloader settings (NVRAM et0macaddr) of
+# every A1470, so two boxes on one network would clash. The board data (flash "board", read only here)
+# holds this box's own Apple addresses for its two Wi-Fi radios; Wi-Fi is not used, so the network
+# bridge takes the second one (pci/1/1/macaddr). Runs at first boot and after each update.
+# A MAC set by hand (network.@device[0].macaddr) is kept; nothing is written to flash except uci.
+DEF=00:90:4c:0f:f6:69
+dev=$(sed -n 's/^\(mtd[0-9]*\):.*"board"$/\1/p' /proc/mtd)
+[ -n "$dev" ] || exit 0
+cur=$(uci -q get network.@device[0].macaddr | tr 'A-F' 'a-f')
+[ -n "$cur" ] && [ "$cur" != "$DEF" ] && exit 0
+mac=$(tr '\0' '\n' < /dev/${dev}ro 2>/dev/null | sed -n 's/^pci\/1\/1\/macaddr=//p' | head -n 1 | tr 'A-F' 'a-f')
+# a valid unicast address, not all zero, not the Broadcom default
+echo "$mac" | grep -Eq '^[0-9a-f][02468ace](:[0-9a-f]{2}){5}$' || exit 0
+[ "$mac" = "$DEF" ] || [ "$mac" = 00:00:00:00:00:00 ] && exit 0
+[ "$(uci -q get network.@device[0].name)" = br-lan ] || exit 0
+uci set network.@device[0].macaddr="$mac"
+uci commit network
+logger -t oc-mac "network address set from the board data: $mac"
+exit 0

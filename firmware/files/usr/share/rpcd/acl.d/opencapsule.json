@@ -3,7 +3,7 @@
 		"description": "OpenCapsule pages: overview, network, hardware, time, certificate, power",
 		"read": {
 			"ubus": { "oc": [ "overview", "stats", "ports", "hardware", "time_status", "cert_info", "net_pending" ],
-			          "a1470": [ "status" ] },
+			          "a1470": [ "status", "live" ] },
 			"uci": [ "opencapsule", "network", "dhcp" ]
 		},
 		"write": {

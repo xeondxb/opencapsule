@@ -5,7 +5,7 @@
 
 var callStats = rpc.declare({ object: 'oc', method: 'stats', params: [ 'hours' ] });
 
-/* OpenCapsule dashboard graphs (Phase 3 item 4): small inline-SVG line charts, no library, offline.
+/* OpenCapsule dashboard graphs: small inline-SVG line charts, no library, offline.
    One y-axis per chart (two measures of different scale get two charts). At most two series, colors in
    fixed order (validated: blue, orange; dark-theme steps from the same ramps, see oc.css --oc-s1/2),
    each series named at its line end and in a legend, so identity never rests on color alone.

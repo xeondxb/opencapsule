@@ -5,7 +5,7 @@
 'require dom';
 'require oc-qr as qr';
 
-/* Sign-in (Phase 3 item 2, advanced mode): optional two-factor sign-in with an authenticator app (TOTP).
+/* Sign-in: optional two-factor sign-in with an authenticator app (TOTP).
    Off by default. While on: the web sign-in asks for a 6-digit code after the password, SSH password
    login is off, 10 one-time recovery codes are the way in without the phone. The long reset button
    (10 s) switches it off and wipes the secret. */

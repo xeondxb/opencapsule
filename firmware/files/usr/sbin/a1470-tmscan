@@ -30,7 +30,8 @@ function plist_text(path) {
 }
 
 function iso2epoch(s) {
-	let m = match(s ?? '', /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/);
+	// "2026-12-21T10:35:00Z", also with fractions ("...:00.1234567Z") or "+00:00" (Windows app)
+	let m = match(s ?? '', /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|\+00:00)$/);
 	return m ? timegm({ year: +m[1], mon: +m[2], mday: +m[3], hour: +m[4], min: +m[5], sec: +m[6] }) : null;
 }
 
@@ -52,7 +53,7 @@ function scan_bundle(user, dir, name) {
 			if (e) push(b.dates, e);
 			if (e && (b.last_backup == null || e > b.last_backup)) b.last_backup = e;
 		}
-		// snapshot timeline on the Backups page (Phase 2): the newest 400 completion times
+		// snapshot timeline on the Backups page: the newest 400 completion times
 		b.dates = sort(b.dates, (x, y) => x - y);
 		if (length(b.dates) > 400) b.dates = slice(b.dates, -400);
 	}
@@ -74,7 +75,7 @@ function scan_bundle(user, dir, name) {
 	return b;
 }
 
-// Backups page cards (roadmap Phase 3 item 11): the model name a computer reports, shown only to describe
+// Backups page cards: the model name a computer reports, shown only to describe
 // the user's own computer (exception to the naming rule).
 const MODELS = { MacBookPro: 'MacBook Pro', MacBookAir: 'MacBook Air', MacBook: 'MacBook', iMacPro: 'iMac Pro', iMac: 'iMac',
 	Macmini: 'Mac mini', MacPro: 'Mac Pro', Mac: 'Mac', VirtualMac: 'Mac (virtual machine)' };
@@ -117,7 +118,8 @@ function addresses(list) {
 			if (m) { if (!ip && sock[m[1]]) ip = sock[m[1]]; } else push(files, t);
 		}
 		if (!ip) continue;
-		for (let b in list) for (let t in files) if (index(t, b.lockkey) >= 0) open[b.computer] = ip;
+		for (let b in list) for (let k in (type(b.lockkey) == 'array' ? b.lockkey : [ b.lockkey ]))
+			for (let t in files) if (index(t, k) >= 0) open[b.computer] = ip;
 	}
 	for (let k in open) seen[k] = { ip: open[k], time: time() };
 	fs.writefile('/tmp/oc-backup-ips.json', sprintf('%J', seen));
@@ -132,6 +134,60 @@ function win_entry(user, path, pc, kind) {
 	return { user, computer: pc, path: replace(path, /^.*\/Windows\//, ''), lockkey: '/' + pc, os: 'windows', kind, model: null, size_kb,
 		snapshots: newest ? 1 : 0, last_backup: newest || null, changed: newest, dates: [],
 		state: size_kb > 0 ? 'complete' : 'empty' };
+}
+
+// OpenCapsule Backup for Windows: the app keeps one repository per PC in the
+// backup user's folder, "OpenCapsule Windows/<PC>/" (restic: config, data/, index/, keys/, snapshots/,
+// locks/), and writes "OpenCapsule Windows/<PC>.status.json" (state, phase, percent, seconds_left,
+// bytes_done, bytes_total, started, updated, last_backup, result). Only names, sizes, times and the
+// status file are read; nothing inside the backup. A PC shows up as soon as its first backup starts.
+const AGENT = 'OpenCapsule Windows';
+function read_status(path) {
+	let t = fs.readfile(path, 65536), j = null;
+	try { j = t ? json(t) : null; } catch (e) { j = null; }   // a half-written file (the app rewrites it every 15 s) is skipped
+	return type(j) == 'object' ? j : null;
+}
+function scan_agent(user, dir) {
+	let wd = dir + '/' + AGENT, pcs = {}, res = [], now = time();
+	for (let e in (fs.lsdir(wd) ?? [])) {
+		let m = match(e, /^(.+)\.status\.json$/);
+		if (m) { if (!pcs[m[1]]) pcs[m[1]] = {}; pcs[m[1]].status = wd + '/' + e; }
+		else if (substr(e, 0, 1) != '.' && fs.stat(wd + '/' + e)?.type == 'directory') { if (!pcs[e]) pcs[e] = {}; pcs[e].dir = true; }
+	}
+	for (let pc, f in pcs) {
+		let path = wd + '/' + pc, st = f.status ? read_status(f.status) : null;
+		let b = { user, computer: pc, path: AGENT + '/' + pc, os: 'windows', kind: 'OpenCapsule Backup for Windows', model: null,
+			lockkey: [ '/' + AGENT + '/' + pc + '/', '/' + AGENT + '/' + pc + '.status.json' ],
+			size_kb: 0, snapshots: 0, last_backup: null, dates: [], agent: st?.agent ? (st.version ?? '') : null };
+		if (f.dir) {
+			b.size_kb = +(split(trim(sh('du -sk ' + q(path) + ' 2>/dev/null').out), '\t')[0] ?? 0);
+			b.repository = !!fs.access(path + '/config');
+			// one file per finished backup in snapshots/, written when that backup completed
+			let names = fs.lsdir(path + '/snapshots') ?? [];
+			b.snapshots = length(names);
+			for (let i = 0; i < length(names) && i < 5000; i++) {
+				let t = fs.stat(path + '/snapshots/' + names[i])?.mtime;
+				if (t) { push(b.dates, t); if (b.last_backup == null || t > b.last_backup) b.last_backup = t; }
+			}
+			b.dates = sort(b.dates, (x, y) => x - y);
+			if (length(b.dates) > 400) b.dates = slice(b.dates, -400);
+		}
+		let upd = iso2epoch(st?.updated), lb = iso2epoch(st?.last_backup);
+		if (lb && (!st.result || st.result == 'ok') && (b.last_backup == null || lb > b.last_backup) && b.snapshots > 0) b.last_backup = lb;
+		b.running = !!(st && st.state == 'backing-up' && upd && now - upd < 180);
+		if (b.running) {
+			b.live = { phase: st.phase, percent: st.percent, seconds_left: st.seconds_left, bytes_done: st.bytes_done,
+				bytes_total: st.bytes_total, started: iso2epoch(st.started), updated: upd };
+		}
+		if (st && st.result) b.result = '' + st.result;
+		b.changed = max(fs.stat(path)?.mtime ?? 0, f.status ? (fs.stat(f.status)?.mtime ?? 0) : 0);
+		if (b.snapshots > 0) b.state = 'complete';
+		else if (b.running) b.state = 'first backup in progress';
+		else if (b.size_kb > 0 || st) b.state = 'no finished backup yet';
+		else b.state = 'empty';
+		push(res, b);
+	}
+	return res;
 }
 
 // Windows image backups ("Backup and Restore") and File History in the Windows share: one card per PC
@@ -153,14 +209,16 @@ function scan_windows() {
 }
 function scan_backups() {
 	let res = [];
+	let agent = [];
 	for (let user in (fs.lsdir(BASE) ?? [])) {
 		let dir = BASE + '/' + user;
 		if (fs.stat(dir)?.type != 'directory') continue;
 		for (let e in (fs.lsdir(dir) ?? []))
 			if (match(e, /\.(sparsebundle|backupbundle)$/)) push(res, scan_bundle(user, dir, e));
+		agent = [ ...agent, ...scan_agent(user, dir) ];
 	}
 	for (let b in res) { b.os = 'mac'; b.kind = 'Mac backup'; b.model_name = model_name(b.model); b.lockkey = '/' + b.path; }
-	res = [ ...res, ...scan_windows() ];
+	res = [ ...res, ...agent, ...scan_windows() ];
 	let a = addresses(res);
 	for (let b in res) delete b.lockkey;
 	for (let b in res) {
@@ -171,7 +229,7 @@ function scan_backups() {
 	return res;
 }
 
-// Disk health for people (Phase 2): good / watch / replace. Raw SMART counts; limits chosen
+// Disk health for people: good / watch / replace. Raw SMART counts; limits chosen
 // from the counters that predict failure best (reallocated, pending, uncorrectable sectors).
 // "replace" also turns the front light amber (a1470-fand reads /tmp/oc-disk-replace).
 function rate(s) {
@@ -229,7 +287,7 @@ function attention(list) {
 	return sort(r, (a, b) => b.days - a.days);
 }
 
-// Never wake a sleeping disk for the 15-minute scan (Phase 2 disk sleep): keep the last list.
+// Never wake a sleeping disk for the 15-minute scan: keep the last list.
 // "force" (the Backups page's Refresh, after disk setup) scans anyway.
 let mounted = (index(fs.readfile('/proc/mounts') ?? '', ' /mnt/tcdata ') >= 0);
 let awake = index(sh('hdparm -C /dev/sda 2>/dev/null').out, 'active/idle') >= 0;

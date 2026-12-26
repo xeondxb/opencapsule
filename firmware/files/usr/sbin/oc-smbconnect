@@ -1,0 +1,94 @@
+#!/bin/sh
+# OpenCapsule: Samba "root preexec" for every share (smb.conf [global]).
+#   oc-smbconnect USER ADDRESS MACHINE SHARE ARCH      (Samba fills in %U %I %m %S %a)
+# Runs as root each time a computer opens a share. It must be quick and must never block a
+# connection by accident: every path ends in "exit 0" except the refusals below
+# (smb.conf "root preexec close = yes" turns exit 1 into "connection refused").
+#  1. Session record for the web admin (Overview "Right now", Advanced > Sessions):
+#     /tmp/oc-sess/<smbd pid>-<share>: "user<TAB>address<TAB>machine<TAB>share<TAB>epoch<TAB>arch".
+#     RAM only; records of finished connections are removed here and by the web admin.
+#  2. Backups share only:
+#     - a disabled backup user (uci opencapsule.<user section>.disabled=1) is refused;
+#     - "One computer" (mode=one): the first computer that connects is remembered
+#       (lock_key = its hardware address from the neighbour table, else its address;
+#       lock_ip, lock_name, lock_time); any other computer is refused, with a key event
+#       (at most once per user, computer and day) and a note for the Backups page in
+#       /tmp/oc-refused/<user>.
+# Never reads anything inside backups.
+U=${1:-}; IP=${2:-}; M=${3:-}; S=${4:-}; A=${5:-}
+D=/tmp/oc-sess; R=/tmp/oc-refused
+echo "$U" | grep -Eq '^[a-z][a-z0-9_-]{0,30}$' || exit 0
+IP=$(printf '%s' "$IP" | tr -cd '0-9a-fA-F:.'); IP=${IP#::ffff:}
+M=$(printf '%s' "$M" | tr -cd 'A-Za-z0-9._:-' | cut -c1-63)
+A=$(printf '%s' "$A" | tr -cd 'A-Za-z0-9._-' | cut -c1-20)
+SN=$(printf '%s' "$S" | tr -c 'A-Za-z0-9_\n' '_' | cut -c1-40)
+
+# 1. the smbd process that serves this computer (one per client: "smbd[address]")
+p=$PPID; n=0; SP=""
+while [ $n -lt 6 ] && [ -n "$p" ] && [ "$p" -gt 1 ] 2>/dev/null; do
+	case "$(cat /proc/$p/comm 2>/dev/null)" in smbd*) SP=$p; break ;; esac
+	p=$(sed 's/^.*) //' /proc/$p/stat 2>/dev/null | cut -d' ' -f2); n=$((n + 1))
+done
+mkdir -p $D 2>/dev/null
+for f in $D/*; do [ -f "$f" ] || continue; q=${f##*/}; [ -d "/proc/${q%%-*}" ] || rm -f "$f"; done
+[ -n "$SP" ] && printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$U" "$IP" "$M" "$S" "$(date +%s)" "$A" > "$D/$SP-$SN" 2>/dev/null
+
+# 1b. the printer's user "scanner" only from the printer's address, on every share: a computer
+#     that signs in as scanner is refused at once, so Windows does not keep using that sign-in.
+if [ "$U" = scanner ] && [ "$IP" != "$(uci -q get opencapsule.scans.printer)" ]; then
+	logger -t oc-smbconnect "refused scanner from $IP: only the printer may use this user"
+	exit 1
+fi
+
+# 2. only the Backups share carries the per-user rules
+BS=$(uci -q get samba4.timemachine.name); BS=${BS:-Backups}
+[ "$(echo "$S" | tr 'A-Z' 'a-z')" = "$(echo "$BS" | tr 'A-Z' 'a-z')" ] || exit 0
+SEC=""
+for s in $(uci -q -X show opencapsule | sed -n 's/^opencapsule\.\([^.=]*\)=user$/\1/p'); do
+	[ "$(uci -q get opencapsule.$s.name)" = "$U" ] && { SEC=$s; break; }
+done
+[ -n "$SEC" ] || exit 0
+if [ "$(uci -q get opencapsule.$SEC.disabled)" = 1 ]; then
+	logger -t oc-smbconnect "refused $U from $IP: this backup user is disabled"
+	exit 1
+fi
+[ "$(uci -q get opencapsule.$SEC.mode)" = one ] || exit 0
+
+# "One computer": which computer is this? Its hardware address when the box can see it.
+MAC=$(awk -v ip="$IP" '$1 == ip && $4 != "00:00:00:00:00:00" { print $4; exit }' /proc/net/arp 2>/dev/null)
+[ -z "$MAC" ] && command -v ip >/dev/null 2>&1 && \
+	MAC=$(ip neigh show "$IP" 2>/dev/null | sed -n 's/.* lladdr \([0-9a-fA-F:]*\).*/\1/p' | head -n 1)
+if [ -n "$MAC" ]; then KEY="mac:$(echo "$MAC" | tr 'A-F' 'a-f')"; else KEY="ip:$IP"; fi
+
+# one connection at a time decides who is first (two computers starting together)
+L=/tmp/oc-userlock.$U; i=0
+while ! mkdir "$L" 2>/dev/null; do
+	i=$((i + 1)); [ $i -ge 5 ] && { rm -rf "$L"; mkdir "$L" 2>/dev/null; break; }
+	sleep 1
+done
+trap 'rmdir "$L" 2>/dev/null' EXIT
+LK=$(uci -q get opencapsule.$SEC.lock_key)
+if [ -z "$LK" ]; then
+	uci set opencapsule.$SEC.lock_key="$KEY"
+	uci set opencapsule.$SEC.lock_ip="$IP"
+	uci set opencapsule.$SEC.lock_name="$M"
+	uci set opencapsule.$SEC.lock_time="$(date +%s)"
+	uci commit opencapsule
+	/usr/sbin/oc-event "Backup user $U is now kept for one computer: the one at $IP"
+	exit 0
+fi
+if [ "$LK" = "$KEY" ]; then
+	# same computer, maybe a new address: keep the address current (flash write only when it changed)
+	[ "$(uci -q get opencapsule.$SEC.lock_ip)" = "$IP" ] || { uci set opencapsule.$SEC.lock_ip="$IP"; uci commit opencapsule; }
+	exit 0
+fi
+mkdir -p $R
+printf '%s\t%s\t%s\n' "$(date +%s)" "$IP" "$M" > "$R/$U"
+EV="$R/.ev-$U-$(echo "$KEY" | tr -c 'a-z0-9\n' '_')-$(date +%Y%m%d)"
+if [ ! -e "$EV" ]; then
+	: > "$EV"
+	/usr/sbin/oc-event "Refused a second computer ($IP) for backup user $U: this user is set to one computer"
+else
+	logger -t oc-smbconnect "refused $U from $IP: this user is set to one computer"
+fi
+exit 1

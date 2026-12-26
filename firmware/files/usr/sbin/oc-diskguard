@@ -44,7 +44,7 @@ extras() {
 		e2fsck -p "$s" >/dev/null 2>&1; [ $? -ge 4 ] && say "system area $s: e2fsck -p found problems it could not fix"
 		mount -t ext4 -o $OPTS "$s" $SYS && mkdir -p $SYS/logs $SYS/data || say "mount of system area $s failed"
 	fi
-	# way back (Phase 3): keep a copy of the running firmware and the one before it (in the background)
+	# way back: keep a copy of the running firmware and the one before it (in the background)
 	[ -n "$OC_NO_EVENT" ] || ( /usr/sbin/oc-firmware save ) </dev/null >/dev/null 2>&1 &
 	w=$(find_swap)
 	if [ -n "$w" ] && [ "$(uci -q get opencapsule.disk.swap)" != 0 ] && ! grep -q "^$w " /proc/swaps; then
@@ -52,7 +52,7 @@ extras() {
 	fi
 }
 
-noncq() { # disk commands one at a time before anything is mounted (docs/build10_ncq_freeze.md)
+noncq() { # disk commands one at a time before anything is mounted
 	local d=${1#/dev/}; d=${d%%[0-9]*}; local q=/sys/block/$d/device/queue_depth
 	[ -w $q ] && [ "$(cat $q)" != 1 ] && echo 1 > $q && say "$d: queue depth 1 (NCQ off)"
 }

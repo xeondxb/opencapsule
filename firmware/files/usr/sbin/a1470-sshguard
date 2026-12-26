@@ -16,7 +16,7 @@ else
 	enable=1
 	if [ -f $FLAG ] && [ $nkeys -gt 0 ]; then pwauth=off; else pwauth=on; fi
 fi
-# two-factor sign-in on (Phase 3): SSH has no second factor, so no password login over SSH;
+# two-factor sign-in on: SSH has no second factor, so no password login over SSH;
 # with no key SSH stays off (the web admin, with the code, is the way in)
 if [ "$(uci -q get opencapsule.totp.enabled)" = 1 ]; then
 	pwauth=off; [ $nkeys -gt 0 ] && enable=1 || enable=0

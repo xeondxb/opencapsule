@@ -1,7 +1,7 @@
 #!/usr/bin/ucode
 // DS1307 RTC on the Apple AirPort Time Capsule A1470 (OpenCapsule).
 // Apple's NetBSD stores the year as years since 1970 (2026 -> 0x56), not since 2000,
-// proven 2026-12-18 (docs/sessions/2026-12-18.md item 8). Linux's rtc-ds1307 would read
+// proven. Linux's rtc-ds1307 would read
 // 2056 and write 0x26, which Apple 7.9.1 would then read as 1996. So this tool talks to
 // the chip directly over I2C and keeps Apple's convention; nothing uses hwclock.
 // Usage: a1470-rtc show | load | save

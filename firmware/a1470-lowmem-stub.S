@@ -1,5 +1,5 @@
 /*
- * Apple A1470 low-memory start stub (OpenCapsule, 2026-12-17).
+ * Apple A1470 low-memory start stub (OpenCapsule).
  *
  * Why: Apple's CFE loads the image to 0x8C000000 (boot_config / airboot, fixed) and
  * jumps to its first byte. A multiplatform zImage takes PHYS_OFFSET = pc & 0xF8000000,
@@ -11,7 +11,7 @@
  *
  * Register contract kept: r0-r3 are not touched (CFE: r0 = 0, r1 = machid,
  * r2 = 0x80200000; the appended DTB replaces r2 in the decompressor).
- * CFE launches with MMU and D-cache off (docs/stage4_build.md); the I-cache is
+ * CFE launches with MMU and D-cache off; the I-cache is
  * invalidated after the copy.
  */
 	.arch	armv7-a

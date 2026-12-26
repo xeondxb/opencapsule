@@ -5,7 +5,7 @@
 #   sysupgrade-apple_a1470/kernel = [stub + zImage + DTB, 0xFF to a 64 KiB boundary]
 #                                   + [64 KiB: last sector of CFE bank 1, adler32/len at 0xFFE0]
 #   sysupgrade-apple_a1470/root   = squashfs (bank 2)
-# Flash (docs/stage4_build.md section 9): kernel = bank1 +0..4 MiB, airboot-trailer = last
+# Flash: kernel = bank1 +0..4 MiB, airboot-trailer = last
 # sector of bank 1, system = bank 2 (squashfs), rootfs_data = settings. cfe/nvram/board are read-only.
 #
 # Order makes an interrupted update safe: the trailer is erased first (CFE then refuses
@@ -26,7 +26,7 @@ a1470_check_image() {
 	[ "$rsize" -gt 0 ] && [ "$rsize" -le $((0xDF0000)) ] || { echo "a1470: root size $rsize too big"; return 1; }
 	[ "$(tar xf "$1" "$r" -O | dd bs=4 count=1 2>/dev/null)" = "hsqs" ] || { echo "a1470: root is not squashfs"; return 1; }
 	# The new kernel's device tree must reserve RAM 0x0000-0x7FFF (PCIe BAR0 window onto
-	# chip registers, docs/stage4_apple_hw_facts.md section 11). Refuse it otherwise.
+	# chip registers). Refuse it otherwise.
 	tar xf "$1" "$k" -O > /tmp/a1470_chk.bin
 	/usr/sbin/a1470-memcheck /tmp/a1470_chk.bin || { rm -f /tmp/a1470_chk.bin; echo "a1470: image lacks the low-memory reservation, refused"; return 1; }
 	rm -f /tmp/a1470_chk.bin
@@ -34,7 +34,7 @@ a1470_check_image() {
 	return 0
 }
 
-# Signed updates (Phase 3 item 5, from build 12b): an image must carry a usign signature (fwtool trailer)
+# Signed updates: an image must carry a usign signature (fwtool trailer)
 # made with an OpenCapsule release key (public keys in /etc/opencapsule/keys). Unsigned images only after
 # the owner ticked "allow an image not signed by OpenCapsule" (flag in /tmp, gone after a restart) or for
 # the box's own saved previous version (way back).
@@ -83,7 +83,7 @@ a1470_do_upgrade() {
 	mtd erase rootfs_data || return 1
 	# stage2 runs under procd with only UPGRADE_BACKUP set (the settings archive when "keep settings" was
 	# chosen); SAVE_CONFIG exists only in the sysupgrade command itself. Testing SAVE_CONFIG here dropped
-	# the settings on every update (found 2026-12-20, web install 10f -> 11a). Same test as OpenWrt's
+	# the settings on every update. Same test as OpenWrt's
 	# default_do_upgrade.
 	if [ -n "$UPGRADE_BACKUP" ] && [ -f "$UPGRADE_BACKUP" ]; then
 		v "a1470: keeping settings"

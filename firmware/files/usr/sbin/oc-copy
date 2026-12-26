@@ -1,5 +1,5 @@
 #!/bin/sh
-# OpenCapsule second copy of the backups (Phase 3 item 1): rsync of /mnt/tcdata/TimeMachine (all backup
+# OpenCapsule second copy of the backups: rsync of /mnt/tcdata/TimeMachine (all backup
 # users) to a USB drive or to another computer over SSH, on a daily schedule or on demand.
 #   oc-copy status            JSON: settings, last run, state of a running copy
 #   oc-copy run [cron]        start a copy in the background ("cron": only at the set hour, once a day)
